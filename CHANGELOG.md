@@ -2,6 +2,19 @@
 
 All notable changes to MiChat are documented in this file.
 
+## [2.2.6] - 2026-11-29
+
+### Fixed
+
+- **Clean startup logs when the local API is offline.** Background model discovery now writes one
+  sanitized line (endpoint + reason) instead of a multi-line `Error` stack when the configured
+  endpoint is unreachable. This keeps first-launch logs readable and restores the Windows CI
+  E2E "no main-process errors" check.
+
+### Changed
+
+- No functional change to embedding readiness or **Test Connection**; both behave as in 2.2.5.
+
 ## [2.2.5] - 2026-11-29
 
 ### Fixed

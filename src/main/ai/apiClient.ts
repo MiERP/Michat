@@ -283,7 +283,13 @@ class ApiClient {
       else Logger.warn('ApiClient', `Model discovery for ${logSafe(baseUrl)} returned no model`)
       return effectiveModel
     } catch (error) {
-      Logger.warn('ApiClient', `Model discovery failed for ${logSafe(baseUrl)}:`, error)
+      // An unreachable local server is expected on first launch/CI. Log only a
+      // one-line message: passing the Error object prints a multi-line stack
+      // that trips "no main-process errors" checks and adds no local detail.
+      Logger.warn(
+        'ApiClient',
+        `Model discovery failed for ${logSafe(baseUrl)}: ${logSafe(errorMessage(error))}`
+      )
       // A transient /models failure must not tear down a provider that was
       // already working; fall back to the last successfully discovered id.
       this.discoveredModels.set(cacheKey, {

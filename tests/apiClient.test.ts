@@ -795,4 +795,26 @@ describe('ApiClient connection test', () => {
     expect(streamed.embedding?.ok).toBe(false)
     expect(streamed.embedding?.message).toContain('response body too large')
   })
+
+  it('does not log a raw Error stack when background model discovery fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed')
+      })
+    )
+
+    const provider = await new ApiClient(managerWith()).getChatProvider()
+    expect(provider).toBeNull()
+
+    const rendered = warn.mock.calls
+      .map((call) => call.map((value) => String(value)).join(' '))
+      .join('\n')
+    expect(rendered).toContain('Model discovery failed')
+    expect(rendered).not.toContain('Error:')
+    expect(warn.mock.calls.some((call) => call.some((value) => value instanceof Error))).toBe(false)
+
+    warn.mockRestore()
+  })
 })

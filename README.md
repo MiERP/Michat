@@ -48,6 +48,12 @@ works, and feedback is very welcome.
 MiChat does **not** bundle models, start a model server, or manage model files.
 You configure an API once and MiChat uses it for chat and embeddings.
 
+### What's new in 2.2.6
+
+- **Quiet first launch:** if the local API is not running yet, MiChat writes one readable log
+  line (endpoint + reason) instead of a multi-line error stack. Embedding checks and
+  **Test Connection** are unchanged from 2.2.5.
+
 ### What's new in 2.2.5
 
 - **Embedding check you can trust:** **Test Connection** now performs a real
