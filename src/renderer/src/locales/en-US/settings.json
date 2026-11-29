@@ -143,7 +143,10 @@
   "saveApiConfig": "Save API settings",
   "saving": "Saving...",
   "apiSaved": "Saved",
-  "connectionReady": "Connected. MiChat will use the model managed by the server.",
+  "connectionChat": "Chat",
+  "connectionEmbedding": "Embeddings",
+  "connectionEmbeddingReady": "{{model}} · {{dimensions}} dimensions · {{endpoint}}",
+  "connectionEmbeddingFailed": "Embeddings are not available.",
   "updates": "Updates",
   "readyToInstall": "Update ready to install",
   "confirmInstall": "Install the downloaded update now? MiChat will restart."

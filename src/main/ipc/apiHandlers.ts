@@ -34,6 +34,7 @@ export function registerApiHandlers(
   registerValidatedHandler('api:test-connection', ApiSchemas.testConnection, async (args) => {
     return apiClient.testConnection({
       baseUrl: args.baseUrl,
+      embeddingBaseUrl: args.embeddingBaseUrl,
       apiKey: args.apiKey,
       clearApiKey: args.clearApiKey
     })

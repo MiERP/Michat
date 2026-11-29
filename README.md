@@ -48,6 +48,18 @@ works, and feedback is very welcome.
 MiChat does **not** bundle models, start a model server, or manage model files.
 You configure an API once and MiChat uses it for chat and embeddings.
 
+### What's new in 2.2.5
+
+- **Embedding check you can trust:** **Test Connection** now performs a real
+  `POST /v1/embeddings` probe and reports the chat and embedding endpoints separately. A
+  chat-only `llama-server` (started without `--embeddings`) no longer shows a false "Connected".
+- **Actionable fix in one sentence:** when embeddings are unavailable, MiChat names the setting
+  and an example second server (`http://127.0.0.1:8081/v1`).
+- **No wasted indexing:** importing a source is disabled until the embedding endpoint returns
+  1024-dimension vectors, and a wrong-size model fails with the model name and actual dimension.
+- **Faster failures:** deterministic `501` / `not_supported_error` responses are attempted once
+  instead of retrying three times; transient network errors still retry.
+
 ### What's new in 2.2.4
 
 - **Update checks work again:** the GitHub release feed is public, so MiChat can find new versions
@@ -146,7 +158,7 @@ Local builds are unsigned, so Windows SmartScreen may show a warning.
    share one gateway, give the embedding model an id containing `embed`, `bge`, `e5`, or
    `gte`, or set a separate embedding endpoint.
 
-4. Click **Test Connection**, then **Save**.
+4. Click **Test Connection** (MiChat checks chat and embeddings separately), then **Save**.
 5. Import documents or create notes and start chatting.
 
 Only loopback endpoints are accepted: `localhost`, `127.0.0.1`, or `::1`.

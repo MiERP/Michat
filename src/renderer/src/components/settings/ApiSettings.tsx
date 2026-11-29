@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
 import { CheckCircle2, Loader2, PlugZap, Save, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { PublicApiConfig } from '../../../../shared/types/api'
+import type { EmbeddingTestResult, PublicApiConfig } from '../../../../shared/types/api'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import {
@@ -16,6 +16,8 @@ import {
 interface TestState {
   status: 'idle' | 'testing' | 'ok' | 'error'
   message?: string
+  chat?: { ok: boolean; message: string }
+  embedding?: EmbeddingTestResult
 }
 
 export default function ApiSettings(): ReactElement {
@@ -52,12 +54,15 @@ export default function ApiSettings(): ReactElement {
     try {
       const result = await window.api.api.testConnection({
         baseUrl,
+        embeddingBaseUrl,
         apiKey: apiKey || undefined,
         clearApiKey
       })
       setTestState({
         status: result.ok ? 'ok' : 'error',
-        message: result.message
+        message: result.message,
+        chat: result.chat,
+        embedding: result.embedding
       })
     } catch (error) {
       setTestState({
@@ -224,9 +229,24 @@ export default function ApiSettings(): ReactElement {
               )}
               {testState.status === 'ok' ? t('connectionSuccessful') : t('connectionFailed')}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {testState.status === 'ok' ? t('connectionReady') : testState.message}
-            </p>
+            <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+              <p>
+                <span className="font-medium text-foreground">{t('connectionChat')}:</span>{' '}
+                {testState.chat?.message ?? testState.message}
+              </p>
+              <p>
+                <span className="font-medium text-foreground">{t('connectionEmbedding')}:</span>{' '}
+                {testState.embedding?.ok
+                  ? t('connectionEmbeddingReady', {
+                      model: testState.embedding.model,
+                      dimensions: testState.embedding.dimensions,
+                      endpoint: testState.embedding.endpoint
+                    })
+                  : `${t('connectionEmbeddingFailed')} ${
+                      testState.embedding?.message ?? ''
+                    }`.trim()}
+              </p>
+            </div>
           </div>
         )}
       </FieldGroup>

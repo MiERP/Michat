@@ -7,7 +7,6 @@ import { createHash } from 'crypto'
 import { ApiClient } from '../ai/apiClient'
 import type { EmbeddingResult, EmbeddingConfig } from '../ai/types'
 import Logger from '../../shared/utils/logger'
-import { REQUIRED_EMBEDDING_DIMENSIONS } from '../../shared/types/knowledge'
 
 /**
  * Texts longer than this are split before hitting the embedding server. The
@@ -58,9 +57,10 @@ export class EmbeddingService {
   async assertReady(): Promise<void> {
     const provider = await this.apiClient.getEmbeddingProvider()
     if (!provider) {
-      throw new Error(
-        'Embedding API is not configured. Set the API base URL in Settings > API and load an embedding model in the external server.'
-      )
+      // The readiness probe knows whether the endpoint is unreachable, chat-only,
+      // dimension-incompatible, or unconfigured; surface its exact guidance.
+      const readiness = await this.apiClient.getEmbeddingReadiness()
+      throw new Error(readiness.message)
     }
   }
 
@@ -80,11 +80,14 @@ export class EmbeddingService {
    */
   async probeDimensions(): Promise<number> {
     if (this.probedDimensions !== null) return this.probedDimensions
-    const result = await this.embed('dimension probe', {
-      dimensions: REQUIRED_EMBEDDING_DIMENSIONS
-    })
-    this.probedDimensions = result.dimensions
-    return result.dimensions
+    // Readiness already POSTs a tiny embedding and validates the vector size, so
+    // reusing it avoids a second 10–120 s round-trip from the UI gate.
+    const readiness = await this.apiClient.getEmbeddingReadiness()
+    if (!readiness.ok || !readiness.dimensions) {
+      throw new Error(readiness.message)
+    }
+    this.probedDimensions = readiness.dimensions
+    return readiness.dimensions
   }
 
   getCacheStats(): { entries: number; hits: number; misses: number } {
@@ -132,9 +135,8 @@ export class EmbeddingService {
     const provider = await this.apiClient.getEmbeddingProvider()
 
     if (!provider) {
-      throw new Error(
-        'Embedding API is not configured. Set the API base URL in Settings > API and load an embedding model in the external server.'
-      )
+      const readiness = await this.apiClient.getEmbeddingReadiness()
+      throw new Error(readiness.message)
     }
 
     const model = provider.getDefaultEmbeddingModel()
@@ -170,7 +172,8 @@ export class EmbeddingService {
     const provider = await this.apiClient.getEmbeddingProvider()
 
     if (!provider) {
-      throw new Error('No embedding provider available')
+      const readiness = await this.apiClient.getEmbeddingReadiness()
+      throw new Error(readiness.message)
     }
 
     // 1. Kiểm tra cache cho từng text
@@ -415,6 +418,19 @@ export class EmbeddingService {
     )
   }
 
+  /**
+   * A server started without `--embeddings` returns a deterministic rejection;
+   * retrying the same request only triples the latency before the same error.
+   */
+  private isEndpointUnsupportedError(error: unknown): boolean {
+    const messages = this.extractErrorMessages(error)
+    return messages.some((message) =>
+      /does not support embeddings|not_supported_error|start it with\s+`?--embeddings|HTTP\s*501|status(?:Code)?\s*[:=]\s*501/i.test(
+        message
+      )
+    )
+  }
+
   private extractErrorMessages(error: unknown, visited = new WeakSet<object>()): string[] {
     if (error === null || error === undefined) return []
 
@@ -471,9 +487,16 @@ export class EmbeddingService {
         lastError = error as Error
         Logger.warn('EmbeddingService', `Attempt ${attempt} failed:`, error)
 
-        // Deterministic input-size errors will not recover with retries.
+        // Deterministic errors will not recover with retries.
         if (this.isInputTooLargeError(error)) {
           throw lastError
+        }
+        if (this.isEndpointUnsupportedError(error)) {
+          // A cached client can survive a server restart without --embeddings.
+          // Re-read readiness so the user sees the actionable message, not the
+          // raw upstream rejection.
+          const readiness = await this.apiClient.getEmbeddingReadiness()
+          throw readiness.ok ? lastError : new Error(readiness.message)
         }
 
         if (attempt < this.config.maxRetries) {

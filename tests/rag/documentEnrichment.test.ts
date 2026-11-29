@@ -94,6 +94,16 @@ class FakeChatProvider {
 class FakeProviderManager {
   public chat = new FakeChatProvider()
 
+  async getEmbeddingReadiness() {
+    return {
+      ok: true,
+      endpoint: 'http://127.0.0.1:8081/v1',
+      model: 'fake-local-embedding',
+      dimensions: 1024,
+      message: ''
+    }
+  }
+
   async getEmbeddingProvider() {
     return {
       createEmbedding: async (text: string) => embedding(text),

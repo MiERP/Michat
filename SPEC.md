@@ -1,157 +1,226 @@
-# SPEC — MiChat 2.2.4: reachable update feed and friendly update errors
+# SPEC — MiChat embedding readiness: detect a chat-only endpoint and guide the user
 
 ## Problem
 
-MiChat 2.2.3's update check fails with a raw GitHub 404:
+On a machine running the recommended two-server setup — a chat `llama-server` on
+`:8080` (no `--embeddings`) and an embedding `llama-server` on `:8081` (`bge-m3`,
+1024 dims) — MiChat embeds with the chat endpoint and fails.
 
-```
-404 "method: GET url: https://github.com/MiERP/Michat/releases.atom ..."
-Headers: { ... set-cookie: _gh_sess=... }
-```
+Observed on the reporter's machine (2026-11-29):
 
-Root cause: `electron-updater`'s `GitHubProvider` fetches `releases.atom` and
-`/releases/latest` **anonymously**. The `MiERP/Michat` repository is currently **private**, so
-anonymous requests to both endpoints return 404 even though authenticated `gh` can see the repo
-and releases. The app then displays the raw `electron-updater` error, including response headers
-and cookies, in the About panel.
+- `POST http://127.0.0.1:8080/v1/embeddings` → `501` "This server does not
+  support embeddings. Start it with `--embeddings`".
+- `POST http://127.0.0.1:8081/v1/embeddings` → `200`, 1024 dimensions.
+- Saved `michat-config.json`: `baseUrl = http://127.0.0.1:8080/v1`,
+  `embeddingBaseUrl` absent.
 
-The automatic startup check is defined but not wired: `checkForUpdatesOnStartup()` has no caller in
-`src/main/index.ts`. When it is wired, `electron-updater` emits `'error'` and then rejects, so both
-paths must honor the silent flag or a failed background check still writes `ERROR` into About.
+Root causes in the app:
+
+1. `ApiClient.fetchModel(..., 'embedding')` falls back to the **only** advertised
+   model id when a server advertises exactly one model, even if that id is a chat
+   model. `createClient` then constructs a provider with hard-coded
+   `capabilities.embedding = true`, so `hasEmbeddingCapability()` is true for a
+   server that cannot embed.
+2. `ApiClient.testConnection()` only calls `GET /models` on the chat base URL and
+   ignores `embeddingBaseUrl`. The Settings card therefore reports "Connection
+   successful" for a configuration whose embeddings are broken.
+3. Nothing probes the actual `/v1/embeddings` capability, so the first failure is
+   a raw upstream `501` surfaced only when importing a document or retrieving
+   context, after three retry attempts.
+4. The source panel gates "Add source" on `Boolean(config.baseUrl)` instead of a
+   working embedding model, so the UI invites an action that cannot succeed.
 
 ## Solution
 
-### 1. Make the update feed publicly reachable
+### 1. A real embedding readiness probe (main process)
 
-- Run a pre-flight secret scan over the full Git history before changing visibility, record the
-  maintainer approval, then change `MiERP/Michat` from private to public.
-- This fixes existing 2.2.3 clients' **anonymous feed fetch (404) only**. Their raw error rendering
-  and startup-state leak still require the 2.2.4 code changes below.
-- Do **not** embed a token in the desktop app; a distributed token would be a credential leak.
+Add to `ApiClient` a cached readiness check for the **effective embedding
+endpoint** (the separate `embeddingBaseUrl` when set, otherwise `baseUrl`):
 
-### 2. Friendly, sanitized update errors everywhere
+1. Discover the embedding model at that endpoint (`GET /models`, existing rules).
+2. `POST {endpoint}/embeddings` with `{ model, input: "michat embedding probe" }`
+   (`redirect: 'error'`, 10 s timeout, bearer key when configured).
+3. Validate `data[0].embedding` is a numeric array.
+4. Require exactly `REQUIRED_EMBEDDING_DIMENSIONS` (1024). A different size fails
+   with an explicit message naming the model and the actual dimension.
 
-- Add a pure update-error module used by `UpdateService` and every update IPC handler.
-- Classification order (case-insensitive, sanitized summary + error code; header noise cannot
-  influence the result):
-  1. `feed-unavailable`: `404`, `releases.atom`, `/releases/latest`,
-     `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`, `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`,
-     `ERR_UPDATER_INVALID_RELEASE_FEED`, `Not Found`.
-  2. `network`: `ENOTFOUND`, `EAI_AGAIN`, `ECONNREFUSED`, `ETIMEDOUT`, `ESOCKETTIMEDOUT`,
-     `ECONNRESET`, `ENETUNREACH`, `socket hang up`, `getaddrinfo`, `timeout`.
-  3. `unknown`: everything else, including non-`Error`, `null`, and empty messages.
-- Sanitization pipeline: normalize CRLF and escaped `\n` → split lines → drop lines that start with
-  `headers?:`, `set-cookie:`, `cookie:`, `content-security-policy:`, `content-type:`, `date:`,
-  `server:`, `cache-control:`, `vary:`, `referrer-policy:`, `strict-transport-security:`, `x-…:` →
-  drop stray `{…}` blocks → strip `_gh_sess=…`/cookie `key=value` pairs → collapse whitespace →
-  first remaining non-empty line → truncate to 240 UTF-16 code units with `…`. If nothing remains,
-  return `''` and let the UI use the generic localized message.
-- `UpdateState.errorKind?: UpdateErrorKind` only; no free-text updater message crosses IPC or reaches
-  the renderer. Sanitized detail stays in main-process logs. `UpdateCheckResult.error` and
-  `UpdateOperationResult.error` carry the fixed code `update-failed`; all four update IPC handlers
-  never forward raw updater text.
-- About maps `errorKind` to `updateErrorFeedUnavailable`, `updateErrorNetwork`, or
-  `updateErrorUnknown`. Exact locale values:
+Readiness result shape (internal + IPC-safe): `{ ok, endpoint, model?, dimensions?,
+message }`. Cache successes for 60 s and failures for 15 s, keyed by endpoint +
+API key + model; `clearCache()` drops it. `getEmbeddingProvider()` returns `null`
+when readiness fails, and `EmbeddingService.assertReady()` throws the readiness
+`message` instead of the generic "not configured" sentence.
 
-| Key                          | en-US                                                               | vi-VN                                                               |
-| ---------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `updateErrorFeedUnavailable` | Couldn't check for updates because the release feed is unavailable. | Không thể kiểm tra cập nhật vì nguồn phát hành không truy cập được. |
-| `updateErrorNetwork`         | Couldn't reach the update server. Check your network and try again. | Không thể kết nối máy chủ cập nhật. Kiểm tra mạng rồi thử lại.      |
-| `updateErrorUnknown`         | Update check failed. Please try again.                              | Kiểm tra cập nhật thất bại. Vui lòng thử lại.                       |
+`createClient` keeps `capabilities: { chat: true, embedding: true }`; readiness is
+the **sole** gate for embedding capability. Do not change descriptor capability
+semantics (chat-path tests and `hasEmbeddingCapability()` depend on them).
 
-- Remove `alert(result.error)` entirely; errors are shown only in the localized update card. Raw
-  `_gh_sess`, `Headers:`, `set-cookie`, or CSP text must never reach the UI, a native dialog, or a
-  log line.
+Message templates (English in the main process; the UI renders the message as-is
+under a localized label). `${endpoint}` is the actual effective endpoint — never a
+hard-coded `:8080`:
 
-### 3. Wire and silence the automatic startup check
+| Case                                    | Message (exact)                                                                                                                                                                                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discovery found no embedding model      | `No embedding model is advertised at ${endpoint}. Load an embedding model (for example bge-m3) or set "Embedding API base URL" in Settings > API to a server that advertises one.`                                                                |
+| Server rejects `/embeddings` (501 etc.) | `The API at ${endpoint} cannot create embeddings (start llama-server with --embeddings). Run a separate embedding server (for example bge-m3 on http://127.0.0.1:8081/v1) and set "Embedding API base URL" in Settings > API.`                    |
+| Wrong vector size                       | `Embedding model "${model}" at ${endpoint} returns ${dimensions}-dimensional vectors, but MiChat requires 1024. Load a 1024-dimension embedding model (for example bge-m3).`                                                                       |
+| Network/timeout                         | `Embedding API at ${endpoint} is unreachable: ${detail}. Check that the embedding server is running and the URL is correct.`                                                                                                                      |
+| Empty response vector                   | `The API at ${endpoint} returned no embedding vector for model "${model}". Check that an embedding model is loaded.`                                                                                                                              |
 
-- Call `updateService.checkForUpdatesOnStartup()` in `src/main/index.ts` after
-  `updateService.setMainWindow(mainWindow)`.
-- `checkForUpdates({ silent })` threads one instance flag through both the `'error'` listener and
-  the `catch` path. A silent failure logs a warning with the sanitized summary, emits no
-  `update:state-changed`, and leaves state `IDLE`. A silent check also suppresses the `CHECKING`
-  broadcast. Manual **Check for Updates** shows the categorized error.
-- `autoUpdater.logger = null` (electron-updater's no-op logger) disables its raw stack/header
-  logging; UpdateService logs only the sanitized classified summary.
-- Manual checks always force `silent = false` and wait for an in-flight startup check to settle,
-  then run a fresh check, so a click near the 5-second mark cannot inherit the silent flag.
-- Download and install failures also use the sanitizer and set `ERROR` with `errorKind`; all four
-  update IPC handlers return only the fixed `update-failed` code, never free-text updater output.
-- Successful automatic checks may still publish `NOT_AVAILABLE`/`AVAILABLE`.
-- Unit tests use a mocked `electron-updater` and assert both error paths leave `IDLE` with no state
-  event, manual failure sets `ERROR` with the correct `errorKind`, download/install failures are
-  sanitized, and a manual call overlapping a silent check runs a fresh non-silent check.
+`${detail}` is the sanitized upstream error: control characters and newlines
+collapsed to spaces, trimmed, truncated to 240 UTF-16 code units with `…`. Log
+lines continue to use the existing 200-char `logSafe`. The loopback guard error
+(`Embedding API base URL must point to localhost or 127.0.0.1`) is unchanged.
 
-### 4. Deterministic update E2E with a local feed
+### 2. Test Connection verifies chat **and** embeddings
 
-- `autoUpdater.forceDevUpdateConfig = !app.isPackaged` (in the production branch). No test-only env
-  string is added to the shipped app.
-- The Playwright harness writes a temporary `dev-app-update.yml` before each launch and restores it
-  afterward:
-  - success: `provider: generic`, local HTTP server serves `latest.yml` for v2.2.3, so a 2.2.4 app
-    deterministically reports `NOT_AVAILABLE`.
-  - feed failure: server returns 404 for `latest.yml`, with `Set-Cookie: _gh_sess=fake-session`,
-    `Content-Security-Policy: default-src 'none'`, and a body containing `releases.atom` /
-    `Headers: { ... }`. Two exact raw updater errors are committed:
-    `tests/fixtures/update/private-feed-error.txt` (404 first line) and
-    `tests/fixtures/update/header-first-error.txt` (first line is a `Headers: { ... _gh_sess=... }`
-    block). Unit tests assert the header-first line is dropped and the next safe line is kept.
-  - download failure: server advertises v2.2.5 but returns HTTP 500 for the installer file
-    (classified `unknown` → `updateErrorUnknown`).
-  - network failure: URL points to a closed loopback port.
-  - unknown failure: server returns HTTP 500 with a non-feed body.
-- GitHub reachability is separate evidence. Anonymous curl checks record `PASS` or
-  `NETWORK_UNAVAILABLE`; they block only when `MICHAT_REQUIRE_GITHUB=1`.
+Thread the unsaved draft through every layer:
 
-### 5. Release 2.2.4
+- `ApiSettings.handleTest` sends `{ baseUrl, embeddingBaseUrl, apiKey, clearApiKey }`.
+- `apiHandlers.testConnection` forwards `embeddingBaseUrl` to
+  `apiClient.testConnection`.
+- `ApiClient.testConnection(draft)` draft type gains `embeddingBaseUrl?: string`.
+- If `draft.apiKey` is absent but a stored key exists, the stored key is used for
+  both checks (same rule as today); `clearApiKey` removes it.
 
-- Version 2.2.4, CHANGELOG entry, README "What's new in 2.2.4", Windows installer, latest.yml, and
-  GitHub release after the full gate and explicit approval.
+The chat check stays `GET /models` on `draft.baseUrl`. The embedding check runs the
+same readiness probe against `draft.embeddingBaseUrl?.trim() || draft.baseUrl`
+(loopback guard applied). A loopback violation is **not thrown**: it becomes
+`embedding.ok: false` with the guard message, while chat still reports normally.
+
+`ApiTestResult` gains:
+
+```ts
+embedding?: {
+  ok: boolean
+  endpoint: string
+  model?: string
+  dimensions?: number
+  message: string
+}
+```
+
+`ApiTestResult.ok` is the overall result: chat **and** embedding must both pass.
+`ApiTestResult.message` is the chat message on chat failure, otherwise the
+embedding message on embedding failure, otherwise the existing success sentence.
+`status` and `models` keep their chat values whenever the chat check ran.
+
+### 3. Settings shows both halves
+
+`ApiSettings` renders, after a test (namespace `settings`):
+
+- a chat row: `connectionChat` label + chat message;
+- an embedding row: label `connectionEmbedding`; on success
+  `connectionEmbeddingReady` with `{ model, dimensions, endpoint }`; on failure the
+  localized label `connectionEmbeddingFailed` **followed by** `embedding.message`
+  (the actionable English sentence, rendered verbatim).
+
+The success header (`connectionSuccessful`) appears only when `result.ok` is true.
+The existing red/green card styling is kept. New i18n keys exist in both `en-US`
+and `vi-VN`:
+
+| Key                         | en-US                                                | vi-VN                                            |
+| --------------------------- | ---------------------------------------------------- | ------------------------------------------------ |
+| `connectionChat`            | Chat                                                 | Trò chuyện                                       |
+| `connectionEmbedding`       | Embeddings                                           | Embedding                                        |
+| `connectionEmbeddingReady`  | {{model}} · {{dimensions}} dimensions · {{endpoint}} | {{model}} · {{dimensions}} chiều · {{endpoint}}  |
+| `connectionEmbeddingFailed` | Embeddings are not available.                        | Embedding chưa sẵn sàng.                         |
+
+### 4. Source panel gates on real readiness
+
+`SourcePanel` replaces `Boolean(config.baseUrl)` with
+`window.api.knowledge.probeEmbeddingDimensions()`: `success === true` enables
+"Add source"; a failure disables it and the title explains that the embedding API
+must be configured. Re-probe on `api:config-changed`.
+
+To keep the gate fast, `EmbeddingService.probeDimensions()` uses the cached
+readiness result: if readiness is `ok` return its `dimensions`; otherwise throw
+its `message`. It no longer issues its own 120-second, 3-retry embed. The memoized
+`probedDimensions` is still cleared on save through `clearEmbeddingCache()`
+(`main/index.ts` already wires `onApiConfigSaved`); do not remove that hook.
+
+Update `noEmbeddingModelConfigured` / `noEmbeddingModelConfiguredDesc` (namespace
+`ui`) to point at the embedding URL:
+
+| Key                            | en-US                                                                                                              | vi-VN                                                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `noEmbeddingModelConfigured`   | Embedding API is not ready                                                                                         | API embedding chưa sẵn sàng                                                                               |
+| `noEmbeddingModelConfiguredDesc` | Set the Embedding API base URL in Settings > API (for example http://127.0.0.1:8081/v1) and load an embedding model. | Đặt địa chỉ API embedding trong Cài đặt > API (ví dụ http://127.0.0.1:8081/v1) và nạp model embedding. |
+
+### 5. Fast-fail on deterministic embedding rejections
+
+`EmbeddingService.withRetry` does not retry deterministic rejections only:
+HTTP 501, `not_supported_error`, or "does not support embeddings". Network errors
+(`ECONNREFUSED`, `ETIMEDOUT`, `EAI_AGAIN`) and 5xx keep the existing 3-attempt
+retry. Readiness should prevent most deterministic rejections, but a server
+restarting between probe and request must not cost three round-trips.
+
+Accepted restart behavior: while the 15 s failure cache is warm, an in-flight
+import aborts with the readiness message instead of riding out the restart; the
+user retries after the server is back. AC-04 runs against continuously healthy
+servers, so it is not raced by this behavior.
+
+### 6. Fix the reporter's installed configuration
+
+After the code gate, add
+`"embeddingBaseUrl": "http://127.0.0.1:8081/v1"` to
+`%APPDATA%\michat\michat-config.json` (keeping a `.bak` copy, validating the JSON
+parses) so the installed 2.2.4 build also works with the already-running
+chat/embedding servers. MiChat must be closed while the file is edited, otherwise
+the running electron-store can overwrite it on save/quit. The user restarts MiChat
+to load the edited store.
 
 ## User stories
 
-- **US-1** As a user on 2.2.3, my update check reaches the public feed and tells me whether a newer
-  release exists instead of showing a raw 404.
-- **US-2** As a user, a failed update check shows one clear localized sentence, never response
-  headers or cookies.
-- **US-3** As a user, a background startup check that fails stays silent; I only see an error when
-  I explicitly press Check for Updates.
-- **US-4** As a maintainer, I can prove the atom feed, latest.yml, and API release endpoint are
-  anonymously reachable and that 2.2.4 is consistent everywhere.
+- **US-1** As a user with a chat-only endpoint and no embedding URL, pressing
+  **Test Connection** tells me chat is fine but embeddings are not, and names the
+  exact setting and example URL to fix.
+- **US-2** As a user with a separate embedding server, pressing **Test Connection**
+  confirms both halves and shows the embedding model and 1024 dimensions.
+- **US-3** As a user, I cannot start adding sources until the embedding endpoint
+  actually returns 1024-dimension vectors; the button explains why it is disabled.
+- **US-4** As a user importing a document after the fix, indexing completes and
+  vectors are stored, with no raw `501` retry loop.
+- **US-5** As the reporter, my installed app uses `:8081` for embeddings after a
+  restart, without me editing JSON.
 
 ## Implementation decisions
 
-| Area                  | Decision                                                                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repository visibility | Public (GitHub setting); no code token, no public releases-only mirror.                                                                           |
-| Error model           | `UpdateState` carries `errorKind` only; no free-text updater message crosses IPC.                                                                 |
-| Classifier            | New pure module `src/main/utils/updateErrors.ts`; unit-tested.                                                                                    |
-| Startup check         | Wired after `setMainWindow`; silent failure leaves `IDLE` and emits no state event.                                                               |
-| UI                    | `AboutSettings` maps `errorKind` to i18n keys; no `alert` and no raw error rendering.                                                             |
-| IPC safety            | All four handlers return fixed `update-failed`; state `errorKind` drives the UI. |
-| Updater logging       | `autoUpdater.logger = null`; all update diagnostics go through the sanitized classifier.                                                          |
-| E2E                   | Temporary `dev-app-update.yml` + local generic feed; `forceDevUpdateConfig = !app.isPackaged`; real clicks against success/404/network/500 feeds. |
-| Version               | 2.2.4 patch; docs and installer after verification.                                                                                               |
+| Area            | Decision                                                                 |
+| --------------- | ------------------------------------------------------------------------ |
+| Probe transport | Plain `fetch` POST to `/embeddings` (not the AI SDK) for precise status. |
+| Cache           | 60 s success / 15 s failure, keyed by endpoint + key + model.            |
+| Capability      | `getEmbeddingProvider()` returns `null` when the probe fails.            |
+| Test result     | `ApiTestResult.ok` = chat AND embedding; `embedding` sub-result added.   |
+| Draft           | `embeddingBaseUrl` threaded through UI → IPC → `testConnection`.          |
+| UI              | Two status rows; no native dialogs; message is the actionable string.    |
+| Gate            | Source panel probes dimensions; probe uses cached readiness.             |
+| Retry           | Deterministic unsupported errors are not retried; network/5xx are.       |
+| Scope           | No new IPC channel; only `ApiTestResult` and its draft input grow.        |
+| Version         | 2.2.5 patch release (see `CHANGELOG.md` and `README.md`).                 |
 
 ## Testing seams
 
-- `classifyUpdateError` / `sanitizeUpdateErrorMessage` pure unit matrix, including the exact
-  private-feed fixture and non-Error/null inputs.
-- `UpdateService` unit test with a mocked `electron-updater`: silent failure leaves `IDLE` from
-  both the listener and catch paths and emits no state event; manual failure sets `ERROR` with
-  `errorKind` and sanitized main-process log text.
-- Playwright update E2E: local generic feed success → `NOT_AVAILABLE`; 404 feed, closed port, and
-  HTTP 500 each → correct localized message; no `_gh_sess`/`Headers`/dialog text; silent startup
-  failure → About stays `IDLE`; restart clears a previous manual error.
-- Anonymous HTTP checks: atom feed, latest API, latest.yml return 200, or are recorded as
-  `NETWORK_UNAVAILABLE` unless `MICHAT_REQUIRE_GITHUB=1`.
-- Version/changelog/README/installer checks.
-- Pre-flight secret scan over full Git history and a recorded approval before the public change.
+- `ApiClient` unit tests with a stubbed `fetch`: update the shared stub so
+  `POST /embeddings` returns a 1024-dim payload by default (otherwise every
+  existing `getEmbeddingProvider()`/`testConnection()` assertion fails). Add
+  chat-only (501 → provider `null`, message substrings `cannot create embeddings`,
+  `--embeddings`, `Embedding API base URL`), separate endpoint success, 768-dim
+  failure (`returns 768-dimensional vectors`, `requires 1024`), multi-model
+  gateway with no embedding-like id (`No embedding model is advertised`),
+  unreachable endpoint (`is unreachable`), non-loopback draft
+  (`embedding.ok: false`, promise resolves), and `testConnection` overall `ok`
+  plus both sub-results.
+- `EmbeddingService` unit tests: `assertReady` surfaces the readiness message;
+  `probeDimensions` returns readiness dimensions without a second embed; a
+  deterministic 501 is attempted once, a network error still retries.
+- `tests/e2e/app.spec.ts` fake API answers `POST /embeddings` (1024 dims) so the
+  existing test/save flow stays green; add a chat-only fake variant.
+- Real servers `127.0.0.1:8080` (chat) and `127.0.0.1:8081` (bge-m3) are used for
+  the end-to-end acceptance screenshots.
 
 ## Out of scope
 
-- Replacing `electron-updater` or changing the download/install flow.
-- Embedding a GitHub token or adding a user-supplied update token.
-- A separate public releases-only repository.
-- Custom update server or CDN.
-- Changing startup delay, download behavior, or release signing.
+- Auto-scanning loopback ports for an embedding server.
+- Changing the 1024-dimension vector schema or adding dimension migration.
+- Changing chat/RAG retrieval behavior when embeddings are healthy.
+- Supporting non-loopback OpenAI endpoints.

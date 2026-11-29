@@ -185,7 +185,7 @@ const api = {
     saveConfig: (config: SaveApiConfigInput): Promise<PublicApiConfig> =>
       invokeWithTimeout('api:save-config', 5000, config),
     testConnection: (config?: SaveApiConfigInput): Promise<ApiTestResult> =>
-      invokeWithTimeout('api:test-connection', 15000, config ?? {}),
+      invokeWithTimeout('api:test-connection', 40000, config ?? {}),
     checkEncryption: (): Promise<{ encrypted: boolean }> =>
       ipcRenderer.invoke('api:check-encryption'),
     onConfigChanged: (callback: () => void) => {

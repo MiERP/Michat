@@ -9,6 +9,16 @@ const appVersion = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 
 
 async function startFakeApi(): Promise<{ server: Server; baseUrl: string }> {
   const server = createServer((request, response) => {
+    if (request.url?.endsWith('/embeddings')) {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(
+        JSON.stringify({
+          data: [{ embedding: Array.from({ length: 1024 }, () => 0.01) }],
+          usage: { prompt_tokens: 1 }
+        })
+      )
+      return
+    }
     if (request.url?.endsWith('/models')) {
       response.writeHead(200, { 'Content-Type': 'application/json' })
       response.end(JSON.stringify({ data: [{ id: 'test-chat' }, { id: 'test-embed' }] }))

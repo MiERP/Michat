@@ -143,7 +143,10 @@
   "saveApiConfig": "Lưu cấu hình API",
   "saving": "Đang lưu...",
   "apiSaved": "Đã lưu",
-  "connectionReady": "Đã kết nối. MiChat sẽ dùng model do server quản lý.",
+  "connectionChat": "Trò chuyện",
+  "connectionEmbedding": "Embedding",
+  "connectionEmbeddingReady": "{{model}} · {{dimensions}} chiều · {{endpoint}}",
+  "connectionEmbeddingFailed": "Embedding chưa sẵn sàng.",
   "updates": "Cập nhật",
   "readyToInstall": "Bản cập nhật đã sẵn sàng cài đặt",
   "confirmInstall": "Cài bản cập nhật đã tải xuống ngay? MiChat sẽ khởi động lại."

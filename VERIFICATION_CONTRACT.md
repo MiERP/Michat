@@ -1,191 +1,203 @@
-# VERIFICATION CONTRACT — MiChat 2.2.4 update-feed fix
+# VERIFICATION CONTRACT — MiChat embedding readiness
 
-Every criterion is verified by an independent `desktop-verifier` using Playwright Electron CDP.
-No OS mouse, keyboard, or screen capture is used. Each launch gets a fresh temp
-`--user-data-dir`, `MICHAT_E2E_OFFSCREEN=1`, and `NODE_ENV=production`; the update E2E writes a
-temporary `dev-app-update.yml`, then restores the original file.
+Every UI criterion is verified by the independent `desktop-verifier` using
+Playwright Electron CDP against the app built from this tree. No OS mouse,
+keyboard, or screen capture is used. Each scenario gets a fresh temp
+`--user-data-dir` and `MICHAT_E2E_OFFSCREEN=1` **unless the AC explicitly says it
+reuses the previous scenario's profile**.
+
+Real services present on the verification machine:
+
+- `http://127.0.0.1:8080/v1` — chat `llama-server` (no `--embeddings`, alias
+  `qwen3.5-4b`): `/v1/embeddings` returns HTTP 501.
+- `http://127.0.0.1:8081/v1` — `bge-m3` embedding `llama-server` (alias
+  `qwen3-embedding-0.6b`): `/v1/embeddings` returns 1024 dimensions.
 
 **Run directory:** `.opencode/evidence/<run-id>/`
 
-**Pre-flight before the repository is made public**
+## Global checks
 
-- Run a full-history secret scan:
-  `git grep -n -I -E 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY-----' $(git rev-list --all)`
-  and confirm no matches.
-- Confirm no token in `dev-app-update.yml`, `electron-builder.yml`, `out/`, or `app.asar`.
-- Record the maintainer approval to make the repository public in `report.md`.
-- Then set `MiERP/Michat` public and record `gh repo view MiERP/Michat --json isPrivate` = `false`.
-
-**Global checks**
-
-| Check                         | Command                                                                                                            | Pass condition                                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| Full tests                    | `pnpm test`                                                                                                        | exit 0                                                                   |
-| Lint/typecheck                | `pnpm lint`, `pnpm typecheck`                                                                                      | exit 0                                                                   |
-| Version                       | `pnpm check:version`                                                                                               | 2.2.4 consistent                                                         |
-| Installer                     | `pnpm build:win`                                                                                                   | 2.2.4 installer + blockmap + latest.yml                                  |
-| Packaged smoke                | `powershell -ExecutionPolicy Bypass -File scripts/smoke-packaged.ps1 -ScreenshotPath <run>/ac-06-packaged-app.png` | parser OK, packaged version 2.2.4, screenshot written                    |
-| Anonymous atom/API/latest.yml | `curl -i` / `curl -L`                                                                                              | HTTP 200; or `NETWORK_UNAVAILABLE` if `MICHAT_REQUIRE_GITHUB` is not `1` |
+| Check      | Command                                     | Pass condition                   |
+| ---------- | ------------------------------------------- | -------------------------------- |
+| Unit tests | `pnpm test`                                 | exit 0, no skipped target specs  |
+| Lint       | `pnpm lint`                                 | exit 0, zero warnings            |
+| Typecheck  | `pnpm typecheck`                            | exit 0                           |
+| Build      | `pnpm build`                                | exit 0                           |
+| E2E        | `pnpm test:e2e` (or documented equivalent)  | exit 0, no console errors        |
 
 ---
 
-## AC-01 — Local feed check reaches NOT_AVAILABLE
+## AC-01 — Chat-only endpoint fails the embedding half with actionable guidance
 
-**Given:** A temporary `dev-app-update.yml` points a `generic` provider at a local HTTP server.
-The server returns a valid `latest.yml` with `version: 2.2.3`; the app under test is 2.2.4.
-`forceDevUpdateConfig` is active because the app is unpackaged.
+**Given:** Fresh temp profile. Settings → API chat base URL is
+`http://127.0.0.1:8080/v1`, embedding URL **blank**. `:8080` runs without
+`--embeddings`.
 
-**User action:** Open Settings → About, click **Check for Updates**.
+**User action:** Open Settings → API, click **Test Connection** (nothing saved).
 
-**Expected UI & deterministic reaction:** The status reads "You are on the latest version" /
-"Bạn đang dùng bản mới nhất". `window.api.update.getState()` is `NOT_AVAILABLE` with no
-`errorKind` and no `error`. The local server received `GET /latest.yml` and returned 200. No
-renderer `console.error`/`pageerror`.
+**Expected UI & deterministic reaction:** Failure card. Chat row shows the chat
+endpoint was reached. Embedding row shows the localized
+`connectionEmbeddingFailed` label followed by a message containing all of:
+`cannot create embeddings`, `--embeddings`, and `Embedding API base URL`.
+`window.api.api.testConnection({ baseUrl: 'http://127.0.0.1:8080/v1',
+embeddingBaseUrl: '' })` resolves with `ok: false`, `embedding.ok: false`,
+`embedding.endpoint === 'http://127.0.0.1:8080/v1'`, and a non-empty
+`embedding.message`; no HTML tags, newlines, `Headers:`, or `set-cookie` text in
+the DOM. No renderer `console.error`/`pageerror`.
 
-**Screenshot:** `ac-01-update-check-success.png`.
+**Screenshot:** `ac-01-chat-only-embedding-fail.png` (captured after the test
+result renders, before any Save).
 
-**Isolated method:** Playwright Electron CDP; local loopback HTTP fixture; no GitHub dependency.
-
----
-
-## AC-02 — 404/private feed error is friendly, sanitized, and leak-free
-
-**Given:** The local feed returns HTTP 404 for `/latest.yml` with
-`Set-Cookie: _gh_sess=fake-session`, `Content-Security-Policy: default-src 'none'`, and a body
-containing `releases.atom` and `Headers: { ... }`. Two exact raw updater error fixtures are
-committed: `tests/fixtures/update/private-feed-error.txt` and
-`tests/fixtures/update/header-first-error.txt` (first line is a header/cookie block). About is
-open.
-
-**User action:** Click **Check for Updates**.
-
-**Expected UI & deterministic reaction:** The harness first records that the local 404 response
-contains `_gh_sess`, `set-cookie`, `content-security-policy`, and `releases.atom`, and the mocked
-`UpdateService` unit test records that the **raw updater rejection** passed to the sanitizer
-contains all target tokens. The card then shows the localized `feed-unavailable` message. None of
-those tokens is visible in the DOM or in any native dialog (Playwright `dialog` listener). The
-update state contains `errorKind: 'feed-unavailable'` and **no free-text error field**; every
-update IPC handler returns only the fixed code `update-failed`. Sanitized detail remains in the
-main-process log. The header-first and multi-line header fixtures drop the header block and keep
-the next safe line (or return `''` if none remains).
-
-**Screenshot:** `ac-02-update-error-friendly.png`.
-
-**Isolated method:** Playwright Electron CDP click against the local 404 feed; dialog listener;
-unit tests.
+**Isolated method:** Playwright Electron CDP; real `:8080`; offscreen.
 
 ---
 
-## AC-03 — Network, unknown, and download failures use localized messages
+## AC-02 — Separate embedding endpoint passes both halves
 
-**Given:** Three local-feed variants: a closed loopback port (network), an HTTP 500 check with a
-non-feed body (unknown), and a valid `latest.yml` advertising v2.2.5 whose installer URL returns
-HTTP 500 (download failure).
+**Given:** Reuse the AC-01 profile. In Settings → API set embedding URL to
+`http://127.0.0.1:8081/v1` (still unsaved).
 
-**User action:** For the first two variants, launch, open Settings → About, click **Check for
-Updates**. For the download variant, click Check (state becomes AVAILABLE), then click **Download
-Update**.
+**User action:** Click **Test Connection**, then **Save API settings**.
 
-**Expected UI & deterministic reaction:** The card shows the exact locale strings from SPEC §2:
-`updateErrorNetwork` for the closed port, `updateErrorUnknown` for the 500 check, and
-`updateErrorUnknown` for the failed download (500 installer). None shows raw headers/cookies, and
-none opens a raw native dialog. State objects carry the matching `errorKind`; `update:download`
-returns `success: false` with the fixed `update-failed` code only; state carries the matching
-`errorKind`. Install failure is covered by the mocked `UpdateService` unit test and sets `ERROR`
-with a categorized state; sanitized detail remains in main-process logs. Both locale files
-contain all three `updateError*` keys with the exact English/Vietnamese values. No console errors.
+**Expected UI & deterministic reaction:** Immediately after Test, both rows are
+healthy; embedding row shows `qwen3-embedding-0.6b`, `1024`, and
+`http://127.0.0.1:8081/v1`; success header appears. The in-page call
+`window.api.api.testConnection({ baseUrl: 'http://127.0.0.1:8080/v1',
+embeddingBaseUrl: 'http://127.0.0.1:8081/v1' })` returns `ok: true`,
+`embedding.ok: true`, `embedding.dimensions: 1024`,
+`embedding.model === 'qwen3-embedding-0.6b'`. After Save,
+`window.api.api.getConfig().embeddingBaseUrl === 'http://127.0.0.1:8081/v1'` and
+the saved card still reads saved. No console errors.
 
-**Screenshots:** `ac-03-network-error.png`, `ac-03-unknown-error.png`,
-`ac-03-download-error.png`, `ac-03-download-network-error.png`.
+**Screenshot:** `ac-02-both-endpoints-ok.png` (after Save).
 
-**Isolated method:** Playwright Electron CDP; local loopback fixtures; dialog listener.
+**Isolated method:** Playwright Electron CDP; real `:8080` + `:8081`; offscreen.
 
 ---
 
-## AC-04 — Silent startup, restart reset, and manual/startup overlap
+## AC-03 — Adding a source is gated on real embedding readiness
 
-**Given:** A 404 feed is configured before launch. A `window.api.update.onStateChanged` collector is
-attached immediately after `firstWindow()`, before the 5-second startup timer fires.
+**Given:** Fresh temp profile configured chat-only (`:8080`, embedding URL blank,
+saved) and `:8080` cannot embed. A notebook is open.
 
-**User action:** Launch, wait more than 6 seconds, then open Settings → About without clicking
-Check. Then perform one manual check, close the app, relaunch with the same 404 feed, wait more
-than 6 seconds again, and open About.
+**User action:** Open the source panel and inspect the **Add source** (`+`)
+control. Then open Settings → API, set embedding URL to
+`http://127.0.0.1:8081/v1`, Save, close Settings, and inspect the control again.
 
-**Expected UI & deterministic reaction:** After each startup wait, About is `IDLE` with no error
-text and the state collector is empty (no `CHECKING`, no `ERROR`); the captured app stderr contains
-the sanitized warning summary but none of the forbidden tokens. After the manual check the state is
-`ERROR`. After relaunch and the second >6s wait, About is `IDLE` again with no stale error. A
-mocked `UpdateService` unit test also covers a manual click overlapping an in-flight silent check:
-the manual call waits, runs a fresh non-silent check, and surfaces the error instead of inheriting
-the silent flag.
+**Expected UI & deterministic reaction:** Before the fix the `+` button is
+`disabled` and its `title` contains `Embedding API is not ready`. After Save the
+config-change event triggers a re-probe and the `+` button is `enabled` with
+title `Add source`. `window.api.knowledge.probeEmbeddingDimensions()` returns
+`{ success: false, error: <message containing "cannot create embeddings"> }`
+before, and `{ success: true, dimensions: 1024 }` after. The disabled path
+completes within 15 s (readiness failure cache) and creates no document.
 
-**Screenshots:** `ac-04-silent-startup.png`, `ac-04-restart-reset.png`.
+**Screenshots:** `ac-03-add-source-disabled.png`, `ac-03-add-source-enabled.png`.
 
-**Isolated method:** Playwright Electron CDP; local 404 feed; pre-armed preload listener; captured
-`app.process().stderr`; mocked unit test.
-
----
-
-## AC-05 — Version, changelog, README, and About show 2.2.4
-
-**Given:** The final 2.2.4 tree is built.
-
-**User action:** Open Settings → About.
-
-**Expected UI & deterministic reaction:** About shows `v2.2.4`. `package.json` is `2.2.4`,
-`CHANGELOG.md` contains `## [2.2.4] - 2026-11-27`, README contains `### What's new in 2.2.4` and
-explains the public feed + friendly errors, and `pnpm check:version` passes.
-
-**Screenshot:** `ac-05-about-version.png`.
-
-**Isolated method:** Playwright Electron About screenshot plus shell/file assertions.
+**Isolated method:** Playwright Electron CDP; real servers; offscreen.
 
 ---
 
-## AC-06 — Windows 2.2.4 artifacts and packaged app
+## AC-04 — Real document import embeds end-to-end
 
-**Given:** `pnpm build:win` completed from the final tree.
+**Given:** Reuse the AC-03 profile after Save (chat `:8080`, embedding `:8081`,
+both healthy). A notebook is open.
 
-**User action:** Launch the packaged app offscreen through the packaged smoke's CDP port.
+**User action:** Add a short text source through the source panel ("Add text",
+paste a two-sentence Vietnamese text, confirm).
 
-**Expected UI & deterministic reaction:** `dist/michat-2.2.4-setup.exe` (>50 MB),
-`dist/michat-2.2.4-setup.exe.blockmap`, and `dist/latest.yml` with `version: 2.2.4` exist.
-`pnpm smoke:packaged` prints `MICHAT_PARSER_SMOKE_OK` and `[version] packaged app reports 2.2.4`.
-ASAR contains no source/tests/docs. No `michat.exe` process remains.
+**Expected UI & deterministic reaction:** The document reaches a ready/complete
+state with no error banner. The source-panel knowledge stats show
+`documentCount === 1` and `embeddingCount > 0`. A read-only SQLite query against
+the temp profile's `michat.db` (`<temp-user-data-dir>/michat.db`) confirms one
+`documents` row with `status = 'ready'` (or the app's completed status) and at
+least one `embeddings` row; the query and its output are recorded in
+`report.md`. No `console.error`/`pageerror`.
 
-**Screenshot:** `ac-06-packaged-app.png` (packaged post-onboarding screen captured offscreen via
-CDP).
+**Screenshot:** `ac-04-import-embedded.png` (document list + stats visible).
 
-**Isolated method:** packaged smoke with `MICHAT_E2E_OFFSCREEN=1` and
-`powershell -ExecutionPolicy Bypass -File scripts/smoke-packaged.ps1 -ScreenshotPath <run>/ac-06-packaged-app.png`;
-CDP screenshot only.
+**Isolated method:** Playwright Electron CDP; real `:8080` + `:8081`; offscreen;
+read-only DB inspection.
 
 ---
 
-## AC-07 — Regression suite is green and no runtime noise
+## AC-05 — Shared gateway and multi-model guard still behave
 
-**Given:** The final 2.2.4 tree.
+**Given:** Two local fake OpenAI-compatible servers on random loopback ports:
 
-**User action:** Run the full verification sequence and leave the app on the notebook/About final
-state.
+- **Shared gateway:** advertises exactly one model id `text-embedding-bge-m3`
+  (embedding-like), serves chat completions, and `POST /embeddings` returns a
+  1024-element vector.
+- **Multi-model gateway:** advertises `chat-a` and `chat-b` (no embedding-like
+  id), serves chat, and returns HTTP 400 for `/embeddings`.
 
-**Expected UI & deterministic reaction:** `pnpm test`, `pnpm lint`, `pnpm typecheck`,
-`pnpm test:rag`, `pnpm check:security`, `pnpm check:cjk`, `pnpm check:migrations`,
-`node scripts/check-asar.cjs`, `pnpm check:version`, the update E2E, and packaged smoke all exit 0. Renderer has no `console.error`/`pageerror`; captured app stderr has no `Unhandled`,
-`Uncaught`, or `SQLITE_` lines (expected sanitized update warnings are allowlisted). No leftover
-app process for the temp profile.
+**User action:** For each server, start a fresh profile, set the chat base URL to
+that server, leave embedding URL blank, click **Test Connection**.
 
-**Screenshot:** `ac-07-final-state.png`.
+**Expected UI & deterministic reaction:** Shared gateway: both rows healthy,
+`ok: true`, `embedding.dimensions: 1024`. Multi-model gateway: chat row healthy,
+embedding row failed with a message containing
+`No embedding model is advertised` and `Embedding API base URL`; overall
+`ok: false`; `/embeddings` was never called (the fixture records zero POSTs).
+No console errors.
 
-**Isolated method:** full suites plus offscreen Playwright; process list filtered by executable
-and temp `--user-data-dir`.
+**Screenshots:** `ac-05-shared-gateway-ok.png`, `ac-05-no-embedding-model.png`.
+
+**Isolated method:** Playwright Electron CDP; local fixture servers; offscreen.
+
+---
+
+## AC-06 — Runtime fast-fail, probe cost, and suite are green
+
+**Given:** `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm test:e2e` on the final
+tree, plus a main-process integration test with a local server that returns 501
+for `/embeddings`.
+
+**User action:** Run the commands; run the main-process test; then launch the app
+with both real endpoints saved and open Settings → API.
+
+**Expected UI & deterministic reaction:** Every command exits 0. The 501 case
+records **exactly one** `/embeddings` request (no retry loop) and its thrown
+message contains `cannot create embeddings` and `Embedding API base URL`.
+`EmbeddingService.assertReady()` throws the readiness message (not "not
+configured"). `probeDimensions()` returns readiness dimensions without issuing a
+second `/embeddings` request. Locale parity passes. The final screen shows both
+rows healthy for `:8080` + `:8081`. No leftover app process for the temp
+`--user-data-dir`.
+
+**Screenshot:** `ac-06-settings-api-healthy.png` (Settings → API, both healthy).
+
+**Isolated method:** suites + offscreen Playwright; process list filtered by temp
+`--user-data-dir`.
+
+---
+
+## AC-07 — Reporter's installed configuration is repaired
+
+**Given:** The installed MiChat profile at `%APPDATA%\michat`. The installed app may
+still be running; `conf`/electron-store reads the JSON from disk on each access and
+`saveConfig` merges the existing `api` object, so the edit must survive without a
+restart and without being clobbered.
+
+**User action:** Inspect the profile after the fix (no source rebuild).
+
+**Expected result:** `michat-config.json` parses as JSON and contains
+`"embeddingBaseUrl": "http://127.0.0.1:8081/v1"`; a `michat-config.json.bak` of
+the prior file exists; the value is still present after a 5-second settle window
+(proving a running app did not overwrite it); the effective embedding endpoint
+`:8081` returns 1024 dimensions. The report records the before/after key diff, the
+JSON round-trip parse, the settle-window re-read, and the probe output. No UI
+screenshot is required because the installed 2.2.4 build is not rebuilt in this
+task.
+
+**Isolated method:** file read + loopback HTTP probe; no app relaunch required.
 
 ---
 
 ## Human approval gate
 
-The independent verifier writes `.opencode/evidence/<run-id>/report.md` with all AC IDs, a
-non-empty `## Interactive Action Log` recording every click and observed reaction, the screenshot
-list, artifact hashes, the secret-scan result, and the visibility-change approval.
-`product_verify_pass` is called only after every AC passes. No tag, push, or release happens
-without explicit user approval.
+The independent verifier writes `.opencode/evidence/<run-id>/report.md` with all
+AC IDs, a non-empty `## Interactive Action Log` recording every click and observed
+reaction, the screenshot list, and command results. `product_verify_pass` is called
+only after every AC passes. No commit, tag, push, or release happens without
+explicit user approval.

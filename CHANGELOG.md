@@ -2,6 +2,28 @@
 
 All notable changes to MiChat are documented in this file.
 
+## [2.2.5] - 2026-11-29
+
+### Fixed
+
+- **Embeddings are verified against the real endpoint.** **Test Connection** now sends a tiny
+  `POST /v1/embeddings` request instead of trusting `GET /v1/models`. A chat-only `llama-server`
+  started without `--embeddings` no longer appears usable: the card reports the chat connection
+  and the embedding failure separately and names the exact fix (`--embeddings`, or a separate
+  bge-m3 server plus **Embedding API base URL**).
+- **Wrong embedding dimensions fail before indexing.** A model returning anything other than
+  1024 dimensions is rejected with the model name and actual size, instead of failing later.
+
+### Changed
+
+- **Source panel follows real readiness.** "Add source" stays disabled until the configured
+  embedding endpoint returns a 1024-dimension vector, with guidance pointing at Settings → API.
+- **Fast failure on unsupported servers.** Deterministic HTTP 501 / `not_supported_error`
+  rejections are attempted once instead of retrying three times; transient network errors still
+  retry.
+- **Safer probing.** Embedding probes are loopback-only, refuse redirects, time out after 10
+  seconds, cap response bodies, and reuse a short-lived readiness cache.
+
 ## [2.2.4] - 2026-11-27
 
 ### Fixed

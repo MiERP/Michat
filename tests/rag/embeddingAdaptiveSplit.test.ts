@@ -4,9 +4,21 @@ import type { EmbeddingResult } from '../../src/main/ai/types'
 
 class OversizedInputProvider {
   public calls: string[] = []
+  public readinessCalls = 0
 
   async getEmbeddingSignature(): Promise<string> {
     return 'fake-embedding@http://127.0.0.1:8081/v1'
+  }
+
+  async getEmbeddingReadiness() {
+    this.readinessCalls++
+    return {
+      ok: true,
+      endpoint: 'http://127.0.0.1:8081/v1',
+      model: 'fake-embedding',
+      dimensions: 1024,
+      message: ''
+    }
   }
 
   async getEmbeddingProvider() {
@@ -113,15 +125,104 @@ describe('EmbeddingService adaptive splitting', () => {
     const service = new EmbeddingService(providerManager as never)
 
     expect(await service.probeDimensions()).toBe(1024)
-    expect(providerManager.calls).toHaveLength(1)
+    expect(providerManager.readinessCalls).toBe(1)
 
     expect(await service.probeDimensions()).toBe(1024)
-    expect(providerManager.calls).toHaveLength(1)
+    expect(providerManager.readinessCalls).toBe(1)
 
     service.clearCache()
 
     expect(await service.probeDimensions()).toBe(1024)
-    expect(providerManager.calls).toHaveLength(2)
+    expect(providerManager.readinessCalls).toBe(2)
+    // Readiness already proved the dimensions; probing must not embed twice.
+    expect(providerManager.calls).toHaveLength(0)
+  })
+
+  it('surfaces readiness guidance when no embedding provider is available', async () => {
+    const manager = {
+      getEmbeddingProvider: async () => null,
+      getEmbeddingReadiness: async () => ({
+        ok: false,
+        endpoint: 'http://127.0.0.1:8080/v1',
+        message: 'The API at http://127.0.0.1:8080/v1 cannot create embeddings'
+      })
+    }
+    const service = new EmbeddingService(manager as never)
+
+    await expect(service.assertReady()).rejects.toThrow(/cannot create embeddings/)
+    await expect(service.embed('hello')).rejects.toThrow(/cannot create embeddings/)
+    await expect(service.probeDimensions()).rejects.toThrow(/cannot create embeddings/)
+  })
+
+  it('does not retry a deterministic unsupported-endpoint error', async () => {
+    let attempts = 0
+    const manager = {
+      async getEmbeddingReadiness() {
+        return {
+          ok: true,
+          endpoint: 'http://127.0.0.1:8080/v1',
+          model: 'model',
+          dimensions: 1024,
+          message: ''
+        }
+      },
+      async getEmbeddingProvider() {
+        return {
+          name: 'michat-api',
+          getDefaultEmbeddingModel: () => 'model',
+          getSignature: () => 'model@http://127.0.0.1:8080/v1',
+          createEmbedding: async () => {
+            attempts++
+            throw new Error('This server does not support embeddings. Start it with `--embeddings`')
+          },
+          createEmbeddings: async () => {
+            attempts++
+            throw new Error('This server does not support embeddings. Start it with `--embeddings`')
+          }
+        }
+      }
+    }
+    const service = new EmbeddingService(manager as never)
+
+    await expect(service.embed('hello')).rejects.toThrow(/does not support embeddings/)
+    expect(attempts).toBe(1)
+  })
+
+  it('fast-fails an HTTP 501 rejection but not a port number containing 501', async () => {
+    let attempts = 0
+    const makeManager = (message: string) => ({
+      async getEmbeddingReadiness() {
+        return {
+          ok: true,
+          endpoint: 'http://127.0.0.1:8080/v1',
+          model: 'model',
+          dimensions: 1024,
+          message: ''
+        }
+      },
+      async getEmbeddingProvider() {
+        return {
+          name: 'michat-api',
+          getDefaultEmbeddingModel: () => 'model',
+          getSignature: () => 'model@http://127.0.0.1:8080/v1',
+          createEmbedding: async () => {
+            attempts++
+            throw new Error(message)
+          }
+        }
+      }
+    })
+
+    const http501 = new EmbeddingService(makeManager('HTTP 501: Not Implemented') as never)
+    http501.updateConfig({ retryDelay: 0 })
+    await expect(http501.embed('hello')).rejects.toThrow(/HTTP 501/)
+    expect(attempts).toBe(1)
+
+    attempts = 0
+    const port501 = new EmbeddingService(makeManager('connect ECONNREFUSED 127.0.0.1:501') as never)
+    port501.updateConfig({ retryDelay: 0 })
+    await expect(port501.embed('hello')).rejects.toThrow(/ECONNREFUSED/)
+    expect(attempts).toBe(3)
   })
 
   it('reuses batch cache entries under the signature scope', async () => {
@@ -136,5 +237,31 @@ describe('EmbeddingService adaptive splitting', () => {
 
     expect(second.map((result) => result.dimensions)).toEqual([1024, 1024])
     expect(providerManager.calls.length).toBe(callsAfterFirstBatch)
+  })
+
+  it('still retries a transient network error', async () => {
+    // Only deterministic rejections fast-fail; a refused connection must keep
+    // the existing 3-attempt backoff so a restarting server recovers.
+    let attempts = 0
+    const manager = {
+      async getEmbeddingProvider() {
+        return {
+          name: 'michat-api',
+          getDefaultEmbeddingModel: () => 'model',
+          createEmbedding: async () => {
+            attempts++
+            throw new Error('connect ECONNREFUSED 127.0.0.1:8081')
+          },
+          createEmbeddings: async () => {
+            attempts++
+            throw new Error('connect ECONNREFUSED 127.0.0.1:8081')
+          }
+        }
+      }
+    }
+    const service = new EmbeddingService(manager as never, { retryDelay: 1 })
+
+    await expect(service.embed('hello')).rejects.toThrow(/ECONNREFUSED/)
+    expect(attempts).toBe(3)
   })
 })

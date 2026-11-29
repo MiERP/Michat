@@ -18,6 +18,11 @@ const appVersion = (
   JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { version: string }
 ).version
 
+// The update fixtures must advertise a version newer than the app under test.
+const [majorVersion, minorVersion, patchVersion] = appVersion.split('.').map(Number)
+const nextVersion = `${majorVersion}.${minorVersion}.${patchVersion + 1}`
+const nextVersionPattern = nextVersion.replace(/\./g, '\\.')
+
 const UPDATE_CONFIG_PATH = join(process.cwd(), 'dev-app-update.yml')
 const originalUpdateConfig = readFileSync(UPDATE_CONFIG_PATH, 'utf8')
 const DUMMY_SHA512 = Buffer.alloc(64).toString('base64')
@@ -80,10 +85,10 @@ async function startFeed(
     }
     if ((mode === 'installer-500' || mode === 'installer-network') && pathname === '/latest.yml') {
       response.writeHead(200, { 'Content-Type': 'text/yaml' })
-      response.end(latestYml('2.2.5', installerUrl))
+      response.end(latestYml(nextVersion, installerUrl))
       return
     }
-    if (mode === 'installer-500' && pathname.includes('michat-2.2.5-setup.exe')) {
+    if (mode === 'installer-500' && pathname.includes(`michat-${nextVersion}-setup.exe`)) {
       response.writeHead(500, {
         'Content-Type': 'text/plain',
         'Set-Cookie': '_gh_sess=fake-session; HttpOnly; secure'
@@ -226,7 +231,7 @@ async function closeServer(server: Server | null): Promise<void> {
 
 test.describe.configure({ mode: 'serial' })
 
-test.describe('MiChat 2.2.4 update checks', () => {
+test.describe('MiChat update checks', () => {
   test.afterEach(() => {
     restoreUpdateConfig()
   })
@@ -235,7 +240,7 @@ test.describe('MiChat 2.2.4 update checks', () => {
     restoreUpdateConfig()
   })
 
-  test('AC-01/AC-05 — success feed reaches NOT_AVAILABLE and About shows 2.2.4', async () => {
+  test('AC-01/AC-05 — success feed reaches NOT_AVAILABLE and About shows the app version', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'michat-update-success-'))
     const { server, url, requests } = await startFeed('success')
     writeUpdateConfig(url)
@@ -373,7 +378,12 @@ test.describe('MiChat 2.2.4 update checks', () => {
       await checkForUpdates(launched.page)
       expect(requests).toContain('/latest.yml')
       await expect(
-        launched.page.getByText(/new version 2\.2\.5 available|phát hiện phiên bản mới 2\.2\.5/i)
+        launched.page.getByText(
+          new RegExp(
+            `new version ${nextVersionPattern} available|phát hiện phiên bản mới ${nextVersionPattern}`,
+            'i'
+          )
+        )
       ).toBeVisible({ timeout: 30_000 })
       await launched.page.getByRole('button', { name: /download update|tải bản cập nhật/i }).click()
       await expect(
@@ -402,7 +412,7 @@ test.describe('MiChat 2.2.4 update checks', () => {
     const closed = await closedLoopbackUrl()
     const { server, url, requests } = await startFeed(
       'installer-network',
-      `${closed}michat-2.2.5-setup.exe`
+      `${closed}michat-${nextVersion}-setup.exe`
     )
     writeUpdateConfig(url)
     const launched = await launchApp(directory)
@@ -414,7 +424,12 @@ test.describe('MiChat 2.2.4 update checks', () => {
       await checkForUpdates(launched.page)
       expect(requests).toContain('/latest.yml')
       await expect(
-        launched.page.getByText(/new version 2\.2\.5 available|phát hiện phiên bản mới 2\.2\.5/i)
+        launched.page.getByText(
+          new RegExp(
+            `new version ${nextVersionPattern} available|phát hiện phiên bản mới ${nextVersionPattern}`,
+            'i'
+          )
+        )
       ).toBeVisible({ timeout: 30_000 })
       await launched.page.getByRole('button', { name: /download update|tải bản cập nhật/i }).click()
       await expect(

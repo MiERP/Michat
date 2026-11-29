@@ -78,6 +78,19 @@ class FakeProviderManager {
     }
   }
 
+  async getEmbeddingReadiness() {
+    return {
+      ok: this.embeddingDimensions === 1024,
+      endpoint: 'http://127.0.0.1:8081/v1',
+      model: 'fake-local-embedding',
+      dimensions: this.embeddingDimensions,
+      message:
+        this.embeddingDimensions === 1024
+          ? ''
+          : `Embedding model "fake-local-embedding" at http://127.0.0.1:8081/v1 returns ${this.embeddingDimensions}-dimensional vectors, but MiChat requires 1024.`
+    }
+  }
+
   async getEmbeddingProvider() {
     return {
       createEmbedding: async (text: string, config?: EmbeddingConfig) => {

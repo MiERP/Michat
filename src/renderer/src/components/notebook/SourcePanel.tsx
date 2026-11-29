@@ -650,19 +650,28 @@ export default function SourcePanel(): ReactElement {
   const inspectedDocument =
     documents.find((document) => document.id === inspectedDocumentId) || null
 
-  // Track whether an embedding API is configured.
+  // Track whether the effective embedding endpoint can actually produce vectors.
+  // A saved chat base URL is not proof: a llama-server without --embeddings
+  // advertises its chat model but rejects /v1/embeddings.
   useEffect(() => {
-    const loadApiConfig = async () => {
-      const config = await window.api.api.getConfig()
-      // The chat endpoint is required; the embedding model is discovered there
-      // or on the optional separate embedding endpoint.
-      setHasEmbeddingApi(Boolean(config.baseUrl))
+    let cancelled = false
+    const loadEmbeddingReadiness = async (): Promise<void> => {
+      try {
+        const result = await window.api.knowledge.probeEmbeddingDimensions()
+        if (!cancelled) setHasEmbeddingApi(result.success)
+      } catch {
+        if (!cancelled) setHasEmbeddingApi(false)
+      }
     }
-    void loadApiConfig()
+    void loadEmbeddingReadiness()
 
-    return window.api.api.onConfigChanged(() => {
-      void loadApiConfig()
+    const unsubscribe = window.api.api.onConfigChanged(() => {
+      void loadEmbeddingReadiness()
     })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
   }, [])
 
   // Set up listeners

@@ -605,8 +605,18 @@ export function registerKnowledgeHandlers(
         dimensions: await knowledgeService.probeEmbeddingDimensions()
       }
     } catch (error) {
-      Logger.error('KnowledgeHandlers', 'Probe embedding dimensions failed:', error)
-      return { success: false, error: (error as Error).message }
+      // Expected when no embedding server is configured (chat-only endpoint):
+      // warn with the actionable sentence, without a stack trace. Collapse
+      // whitespace because the text crosses IPC into the renderer.
+      const raw = error instanceof Error ? error.message : String(error)
+      const safe =
+        raw
+          .replace(/[\r\n\t]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 240) || 'Embedding API is not ready'
+      Logger.warn('KnowledgeHandlers', `Embedding API is not ready: ${safe}`)
+      return { success: false, error: safe }
     }
   })
 

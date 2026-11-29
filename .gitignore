@@ -47,4 +47,5 @@ desktop.ini
 # Internal tooling / cache
 .commandcode/
 .scratch/
+.opencode/
 src/renderer/.dev-check-vite-cache/
