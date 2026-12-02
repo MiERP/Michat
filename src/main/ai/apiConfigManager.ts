@@ -10,7 +10,7 @@ import {
 import { assertLoopbackHttpUrl } from '../security/guards'
 import Logger from '../../shared/utils/logger'
 
-const SENSITIVE_FIELDS = ['apiKey']
+const SENSITIVE_FIELDS = ['apiKey', 'embeddingApiKey']
 
 export const DEFAULT_API_CONFIG: StoredApiConfig = {
   // llama-server's default port. Existing installs keep their saved URL.
@@ -24,6 +24,8 @@ export interface SaveApiConfigInput {
   contextWindow?: number
   apiKey?: string
   clearApiKey?: boolean
+  embeddingApiKey?: string
+  clearEmbeddingApiKey?: boolean
 }
 
 function normalizeBaseUrl(value: string, label = 'API base URL'): string {
@@ -40,11 +42,14 @@ function normalizeOptionalBaseUrl(value: string, label: string): string | undefi
 
 function toPublic(config: StoredApiConfig): PublicApiConfig {
   const hasApiKey = typeof config.apiKey === 'string' && config.apiKey.length > 0
+  const hasEmbeddingApiKey =
+    typeof config.embeddingApiKey === 'string' && config.embeddingApiKey.length > 0
   return {
     baseUrl: config.baseUrl,
     embeddingBaseUrl: config.embeddingBaseUrl,
     contextWindow: config.contextWindow,
-    hasApiKey
+    hasApiKey,
+    hasEmbeddingApiKey
   }
 }
 
@@ -75,14 +80,47 @@ export class ApiConfigManager {
       SENSITIVE_FIELDS
     ) as unknown as StoredApiConfig
     delete decrypted.__encrypted_apiKey
+    delete decrypted.__encrypted_embeddingApiKey
     // Model ids from older installs are not part of MiChat's contract.
     delete decrypted.chatModel
     delete decrypted.embeddingModel
-    if (hadLegacyModels) {
-      // Persist the one-time cleanup without rewriting the encrypted key.
-      const migrated = { ...stored } as Record<string, unknown>
+
+    const storedRecord = stored as unknown as Record<string, unknown>
+    const legacyPlaintextFields = SENSITIVE_FIELDS.filter((field) => {
+      const value = storedRecord[field]
+      return typeof value === 'string' && value.length > 0 && !storedRecord[`__encrypted_${field}`]
+    })
+
+    if (hadLegacyModels || legacyPlaintextFields.length > 0) {
+      // Persist one-time cleanup/upgrade without touching an already encrypted
+      // field. A legacy plaintext key is encrypted in place when possible.
+      let migrated = { ...stored } as Record<string, unknown>
       delete migrated.chatModel
       delete migrated.embeddingModel
+      if (legacyPlaintextFields.length > 0) {
+        if (isEncryptionAvailable()) {
+          migrated = encryptObjectFields(migrated, legacyPlaintextFields)
+          for (const field of legacyPlaintextFields) {
+            if (migrated[`__encrypted_${field}`] !== true) {
+              // Never persist a key that the credential store failed to encrypt.
+              delete migrated[field]
+              delete decrypted[field]
+              Logger.error('ApiConfig', `Failed to encrypt legacy ${field}; it was removed`)
+            }
+          }
+        } else {
+          // The plaintext value is already on disk. Remove it rather than
+          // rewriting it; the user can re-enter it once a keyring is available.
+          for (const field of legacyPlaintextFields) {
+            delete migrated[field]
+            delete decrypted[field]
+          }
+          Logger.warn(
+            'ApiConfig',
+            'Legacy plaintext API key removed because OS encryption is unavailable; re-enter it after configuring a keyring'
+          )
+        }
+      }
       store.set('api', migrated as unknown as StoredApiConfig)
     }
     this.cachedContextWindow = decrypted.contextWindow
@@ -127,13 +165,44 @@ export class ApiConfigManager {
       }
     }
 
-    let persisted = next as unknown as Record<string, unknown>
-    if (typeof next.apiKey === 'string' && next.apiKey && !next.__encrypted_apiKey) {
-      if (isEncryptionAvailable()) {
-        persisted = encryptObjectFields(persisted, SENSITIVE_FIELDS)
-        persisted.__encrypted_apiKey = true
+    if (input.clearEmbeddingApiKey) {
+      delete next.embeddingApiKey
+      delete next.__encrypted_embeddingApiKey
+    } else if (input.embeddingApiKey !== undefined) {
+      if (input.embeddingApiKey.trim() === '') {
+        delete next.embeddingApiKey
+        delete next.__encrypted_embeddingApiKey
       } else {
-        Logger.warn('ApiConfig', 'Encryption unavailable; storing the API key in plain text')
+        next.embeddingApiKey = input.embeddingApiKey.trim()
+        delete next.__encrypted_embeddingApiKey
+      }
+    }
+
+    let persisted = next as unknown as Record<string, unknown>
+    const hasNewPlaintextSecret =
+      (typeof next.apiKey === 'string' && next.apiKey && !next.__encrypted_apiKey) ||
+      (typeof next.embeddingApiKey === 'string' &&
+        next.embeddingApiKey &&
+        !next.__encrypted_embeddingApiKey)
+
+    if (hasNewPlaintextSecret) {
+      if (!isEncryptionAvailable()) {
+        throw new Error(
+          'OS credential encryption is unavailable; refusing to store API keys in plain text. Configure a system keyring or leave the key field empty.'
+        )
+      }
+      persisted = encryptObjectFields(persisted, SENSITIVE_FIELDS)
+      persisted.__encrypted_apiKey = persisted.__encrypted_apiKey === true
+      persisted.__encrypted_embeddingApiKey = persisted.__encrypted_embeddingApiKey === true
+      const plaintextRemains =
+        (typeof next.apiKey === 'string' &&
+          next.apiKey.length > 0 &&
+          persisted.__encrypted_apiKey !== true) ||
+        (typeof next.embeddingApiKey === 'string' &&
+          next.embeddingApiKey.length > 0 &&
+          persisted.__encrypted_embeddingApiKey !== true)
+      if (plaintextRemains) {
+        throw new Error('Failed to encrypt API key with the OS credential store')
       }
     }
 

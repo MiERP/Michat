@@ -219,7 +219,10 @@ declare global {
         ) => Promise<{ success: boolean; results: KnowledgeSearchResult[]; error?: string }>
 
         // Document management
-        getDocuments: (notebookId: string) => Promise<KnowledgeDocument[]>
+        getDocuments: (
+          notebookId: string,
+          options?: { limit?: number; offset?: number }
+        ) => Promise<KnowledgeDocument[]>
         getDocument: (documentId: string) => Promise<KnowledgeDocument | null>
         updateDocumentMetadata: (
           documentId: string,

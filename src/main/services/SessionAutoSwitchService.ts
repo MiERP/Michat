@@ -12,6 +12,7 @@ export class SessionAutoSwitchService {
   // Khi có ctx thực tế: dùng 80% ctx của model đang chạy (tránh tràn context của API).
   private static readonly DEFAULT_TOKEN_THRESHOLD = 8000
   private static readonly MAX_TOKEN_THRESHOLD = 100000
+  private static readonly SUMMARY_TIMEOUT_MS = 60_000
 
   private apiClient: ApiClient
   private knowledgeService: KnowledgeService | null
@@ -135,31 +136,56 @@ Please provide summary:`
       return `This conversation contains ${messages.length} messages.`
     }
 
+    const fallback = `This conversation contains ${messages.length} messages.`
     return new Promise<string>((resolve) => {
       let summaryContent = ''
+      let settled = false
+      let controller: AbortController | undefined
 
-      provider.sendMessageStream(
-        [
-          {
-            role: 'user',
-            content: summaryPrompt
+      const finish = (value: string): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      }
+
+      const timer = setTimeout(() => {
+        controller?.abort()
+        finish(fallback)
+      }, SessionAutoSwitchService.SUMMARY_TIMEOUT_MS)
+      timer.unref?.()
+
+      provider
+        .sendMessageStream(
+          [
+            {
+              role: 'user',
+              content: summaryPrompt
+            }
+          ],
+          // onChunk
+          (chunk) => {
+            if (chunk.metadata?.isReasoning) return
+            summaryContent += chunk.content
+          },
+          // onError
+          (error) => {
+            Logger.error('SessionAutoSwitch', 'Failed to generate summary:', error)
+            finish(fallback)
+          },
+          // onComplete
+          () => {
+            finish(summaryContent.trim() || fallback)
           }
-        ],
-        // onChunk
-        (chunk) => {
-          summaryContent += chunk.content
-        },
-        // onError
-        (error) => {
-          Logger.error('SessionAutoSwitch', 'Failed to generate summary:', error)
-          // Fallback: return simple summary
-          resolve(`This conversation contains ${messages.length} messages.`)
-        },
-        // onComplete
-        () => {
-          resolve(summaryContent.trim())
-        }
-      )
+        )
+        .then((activeController) => {
+          controller = activeController
+          if (settled) activeController.abort()
+        })
+        .catch((error) => {
+          Logger.error('SessionAutoSwitch', 'Failed to start summary stream:', error)
+          finish(fallback)
+        })
     })
   }
 
@@ -175,7 +201,8 @@ Please provide summary:`
   static estimateTokens(text: string): number {
     if (!text || text.length === 0) return 0
 
-    let vietnamChars = 0
+    let cjkChars = 0
+    let vietnameseChars = 0
     let englishChars = 0
     let codeChars = 0
 
@@ -194,7 +221,7 @@ Please provide summary:`
     for (const char of textWithoutCode) {
       const code = char.charCodeAt(0)
 
-      // VietNam character ranges (CJK Unified Ideographs)
+      // CJK / Japanese / Korean ranges.
       if (
         (code >= 0x4e00 && code <= 0x9fff) || // CJK Basic Ideographs
         (code >= 0x3400 && code <= 0x4dbf) || // CJK Extension A
@@ -203,17 +230,25 @@ Please provide summary:`
         (code >= 0x30a0 && code <= 0x30ff) || // Japanese Katakana
         (code >= 0xac00 && code <= 0xd7af) // Korean Hangul
       ) {
-        vietnamChars++
+        cjkChars++
+      } else if (
+        // Vietnamese diacritics and đ/Đ usually tokenize slower than ASCII.
+        (code >= 0x00c0 && code <= 0x00ff) ||
+        (code >= 0x0100 && code <= 0x017f) ||
+        (code >= 0x1e00 && code <= 0x1eff)
+      ) {
+        vietnameseChars++
       } else {
         englishChars++
       }
     }
 
-    // Calculate token count for each part
-    const vietnamTokens = vietnamChars / 1.5 // VietNam: 1.5 chars ≈ 1 token
+    // Calculate token count for each part.
+    const cjkTokens = cjkChars / 1.5
+    const vietnameseTokens = vietnameseChars / 2.5
     const englishTokens = englishChars / 4 // English: 4 chars ≈ 1 token
     const codeTokens = codeChars / 3.5 // Code: 3.5 chars ≈ 1 token
 
-    return Math.ceil(vietnamTokens + englishTokens + codeTokens)
+    return Math.ceil(cjkTokens + vietnameseTokens + englishTokens + codeTokens)
   }
 }

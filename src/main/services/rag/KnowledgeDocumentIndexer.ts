@@ -23,6 +23,7 @@ import { documentVectorStore, sectionVectorStore, vectorStoreManager } from '../
 import { beginIndexing, endIndexing, isEmbeddingRebuildActive } from './embeddingRebuildState'
 import type { ChunkingService, ChunkOptions, ChunkStructureContext } from '../ChunkingService'
 import type { EmbeddingService } from '../EmbeddingService'
+import type { EmbeddingResult } from '../../ai/types'
 import type { SectionIndexService } from './SectionIndexService'
 import type { MarkdownNormalizer } from '../MarkdownNormalizer'
 import type { ParserWorkerClient } from '../import/ParserWorkerClient'
@@ -168,8 +169,14 @@ export class KnowledgeDocumentIndexer {
     if (docChunks.length === 0) return
 
     const chunkIds = docChunks.map((chunk) => chunk.id)
-    const vectorStore = await vectorStoreManager.getStore(notebookId)
-    await vectorStore.deleteByChunkIds(chunkIds)
+    try {
+      const vectorStore = await vectorStoreManager.getStore(notebookId)
+      await vectorStore.deleteByChunkIds(chunkIds)
+    } catch (error) {
+      // Cleanup is best-effort: a vector-store failure must not prevent the
+      // caller from marking the document failed or finishing its own error path.
+      Logger.warn('KnowledgeService', 'Failed to delete chunk vectors during cleanup:', error)
+    }
     this.deleteFtsChunkIds(chunkIds)
     db.delete(embeddings).where(inArray(embeddings.chunkId, chunkIds)).run()
     db.delete(chunks).where(eq(chunks.documentId, documentId)).run()
@@ -287,6 +294,11 @@ export class KnowledgeDocumentIndexer {
       }
     )
 
+    if (embeddingResults.length !== chunkContents.length) {
+      throw new Error(
+        `Embedding API returned ${embeddingResults.length} vectors for ${chunkContents.length} chunks`
+      )
+    }
     const detectedDimensions = embeddingResults.length > 0 ? embeddingResults[0].dimensions : 1024
     if (embeddingResults.length > 0 && detectedDimensions !== 1024) {
       throw new Error(
@@ -436,9 +448,22 @@ export class KnowledgeDocumentIndexer {
       .where(eq(documents.id, documentId))
       .run()
 
-    if (oldChunks.length > 0) {
-      // Incremental: only re-embed chunks that changed.
-      await this.reindexDocumentIncremental(
+    try {
+      if (oldChunks.length > 0) {
+        // Incremental: only re-embed chunks that changed.
+        await this.reindexDocumentIncremental(
+          documentId,
+          doc.notebookId,
+          content,
+          parsed ? this.chunkOptionsForMimeType(parsed.mimeType) : undefined,
+          structureContext,
+          onProgress
+        )
+        return
+      }
+
+      // No previous chunks: nothing to delete, go straight to re-indexing.
+      await this.indexContent(
         documentId,
         doc.notebookId,
         content,
@@ -446,18 +471,17 @@ export class KnowledgeDocumentIndexer {
         structureContext,
         onProgress
       )
-      return
+    } catch (error) {
+      db.update(documents)
+        .set({
+          status: 'failed',
+          errorMessage: (error as Error).message,
+          updatedAt: new Date()
+        })
+        .where(eq(documents.id, documentId))
+        .run()
+      throw error
     }
-
-    // No previous chunks: nothing to delete, go straight to re-indexing.
-    await this.indexContent(
-      documentId,
-      doc.notebookId,
-      content,
-      parsed ? this.chunkOptionsForMimeType(parsed.mimeType) : undefined,
-      structureContext,
-      onProgress
-    )
   }
 
   async reindexDocumentIncremental(
@@ -582,6 +606,33 @@ export class KnowledgeDocumentIndexer {
       `Incremental diff: ${toReuse.length} reuse, ${toCreate.length} create, ${toRemove.length} remove`
     )
 
+    // Embed new chunks BEFORE deleting/replacing old chunk rows. If the
+    // embedding server is unavailable, the old chunks/FTS/vectors remain
+    // searchable; section rows may already reflect the new content and will
+    // be repaired by the retry/backfill path.
+    let embeddingResults: EmbeddingResult[] = []
+    if (toCreate.length > 0) {
+      onProgress?.('generating_embeddings', 30)
+      embeddingResults = await embeddingService.embedBatch(
+        toCreate.map((c) => c.content),
+        { dimensions: 1024 },
+        (completed, total) => {
+          onProgress?.('generating_embeddings', Math.round(30 + (completed / total) * 50))
+        }
+      )
+      if (embeddingResults.length !== toCreate.length) {
+        throw new Error(
+          `Embedding API returned ${embeddingResults.length} vectors for ${toCreate.length} new chunks`
+        )
+      }
+      const detectedDimensions = embeddingResults.length > 0 ? embeddingResults[0].dimensions : 1024
+      if (embeddingResults.length > 0 && detectedDimensions !== 1024) {
+        throw new Error(
+          `Unsupported embedding dimensions: ${detectedDimensions}. Current sqlite-vec schema requires 1024 dimensions.`
+        )
+      }
+    }
+
     // 1. Delete chunks that no longer match
     if (toRemove.length > 0) {
       const removeIds = toRemove.map((c) => c.id)
@@ -632,24 +683,9 @@ export class KnowledgeDocumentIndexer {
       applyReuse()
     }
 
-    // 3. Embed + insert new chunks
+    // 3. Insert the already-embedded new chunks.
     if (toCreate.length > 0) {
-      onProgress?.('generating_embeddings', 30)
-      const embeddingResults = await embeddingService.embedBatch(
-        toCreate.map((c) => c.content),
-        { dimensions: 1024 },
-        (completed, total) => {
-          onProgress?.('generating_embeddings', Math.round(30 + (completed / total) * 50))
-        }
-      )
-
       const detectedDimensions = embeddingResults.length > 0 ? embeddingResults[0].dimensions : 1024
-      if (embeddingResults.length > 0 && detectedDimensions !== 1024) {
-        throw new Error(
-          `Unsupported embedding dimensions: ${detectedDimensions}. Current sqlite-vec schema requires 1024 dimensions.`
-        )
-      }
-
       onProgress?.('saving_embeddings', 85)
       const sqlite = getSqlite()
       const vectorItems: Array<{

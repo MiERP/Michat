@@ -43,6 +43,16 @@ const streamTimestamps = new Map<string, number>()
 /** Dự phòng prompt overhead + câu trả lời khi tính ngân sách ngữ cảnh RAG. */
 const RAG_TOKENS_RESERVED = 2_400
 
+/** A closed window must not turn a late stream event into a main-process throw. */
+function sendToRenderer(
+  event: Electron.IpcMainInvokeEvent,
+  channel: string,
+  ...args: unknown[]
+): void {
+  if (typeof event.sender.isDestroyed === 'function' && event.sender.isDestroyed()) return
+  event.sender.send(channel, ...args)
+}
+
 /**
  * Definition questions need several short definition chunks from the same
  * (possibly huge) section. Section de-duplication would keep only the first
@@ -302,7 +312,7 @@ export function registerChatHandlers(
       const userMessage = queries.createMessage(sessionId, 'user', content)
       const assistantMessage = queries.createMessage(sessionId, 'assistant', '')
 
-      event.sender.send('message-created', {
+      sendToRenderer(event, 'message-created', {
         messageId: assistantMessage.id,
         sessionId,
         notebookId: session.notebookId
@@ -320,7 +330,7 @@ export function registerChatHandlers(
 
       // Reject an empty history after cleanup.
       if (messages.length === 0) {
-        event.sender.send('message-error', {
+        sendToRenderer(event, 'message-error', {
           messageId: assistantMessage.id,
           notebookId: session.notebookId,
           error: 'No valid conversation history'
@@ -664,135 +674,148 @@ export function registerChatHandlers(
       // Call the provider's streaming generation and get an AbortController (based on AI SDK fullStream)
       // Đánh dấu hoạt động để background queue tạm dừng khi user đang chat
       markActive()
-      const abortController = await provider.sendMessageStream(
-        messages,
-        (chunk) => {
-          const { metadata, content, done } = chunk
-          touchStream(assistantMessage.id)
+      // Mark the stream before the provider resolves. A fast error/completion
+      // can call cleanupStream() before sendMessageStream() returns; tracking
+      // afterwards would leave a stale controller in activeStreams for 10 min.
+      streamTimestamps.set(assistantMessage.id, Date.now())
+      let abortController: AbortController
+      try {
+        abortController = await provider.sendMessageStream(
+          messages,
+          (chunk) => {
+            const { metadata, content, done } = chunk
+            touchStream(assistantMessage.id)
 
-          // 1. Reasoning block started.
-          if (metadata?.reasoningStart) {
-            event.sender.send('message-chunk', {
-              messageId: assistantMessage.id,
-              type: 'reasoning-start',
-              reasoningId: metadata.reasoningId
-            })
-          }
-          // 2. Reasoning delta.
-          else if (metadata?.isReasoning) {
-            fullReasoningContent += content
-
-            event.sender.send('message-chunk', {
-              messageId: assistantMessage.id,
-              type: 'reasoning-delta',
-              content: content,
-              reasoningId: metadata.reasoningId
-            })
-          }
-          // 3. Reasoning block ended.
-          else if (metadata?.reasoningEnd) {
-            event.sender.send('message-chunk', {
-              messageId: assistantMessage.id,
-              type: 'reasoning-end',
-              reasoningId: metadata.reasoningId
-            })
-          }
-          // 4. Assistant text delta.
-          else if (content) {
-            fullTextContent += content
-
-            event.sender.send('message-chunk', {
-              messageId: assistantMessage.id,
-              type: 'text-delta',
-              content: content
-            })
-          }
-
-          // 5. Stream metadata and finish marker.
-          if (done) {
-            // Save usage metadata
-            if (metadata?.usage) {
-              usageMetadata = metadata
-            }
-
-            // Send the completion event
-            const finishMetadata: ChatMessageMetadata = {
-              ...(metadata || {}),
-              citations: citationMetadata
-            }
-            event.sender.send('message-chunk', {
-              messageId: assistantMessage.id,
-              type: 'finish',
-              metadata: finishMetadata
-            })
-          }
-        },
-        // onError
-        (error) => {
-          event.sender.send('message-error', {
-            messageId: assistantMessage.id,
-            notebookId: session.notebookId,
-            error: error.message
-          })
-          cleanupStream(assistantMessage.id)
-        },
-        // onComplete
-        async () => {
-          try {
-            const finalMetadata: ChatMessageMetadata = {
-              ...(usageMetadata || {}),
-              citations: citationMetadata
-            }
-
-            // Update DB with final content (including reasoning). The row may
-            // already be gone when the user deleted this exchange mid-stream;
-            // skip usage accounting and auto-switch in that case.
-            const updated = queries.updateMessageContent(
-              assistantMessage.id,
-              fullTextContent,
-              fullReasoningContent,
-              finalMetadata
-            )
-            if (!updated) return
-
-            let tokensUsed = 0
-            if (usageMetadata?.usage?.totalTokens) {
-              tokensUsed = usageMetadata.usage.totalTokens
-            } else {
-              const userTokens = SessionAutoSwitchService.estimateTokens(content)
-              const assistantTokens = SessionAutoSwitchService.estimateTokens(fullTextContent)
-              tokensUsed = userTokens + assistantTokens
-            }
-
-            Logger.debug('ChatHandlers', `Tokens used in this conversation: ${tokensUsed}`)
-
-            const newSessionId = await sessionAutoSwitchService.recordTokenUsageAndCheckSwitch(
-              sessionId,
-              tokensUsed
-            )
-
-            if (newSessionId) {
-              event.sender.send('session-auto-switched', {
-                oldSessionId: sessionId,
-                newSessionId
+            // 1. Reasoning block started.
+            if (metadata?.reasoningStart) {
+              sendToRenderer(event, 'message-chunk', {
+                messageId: assistantMessage.id,
+                type: 'reasoning-start',
+                reasoningId: metadata.reasoningId
               })
             }
-          } catch (error) {
-            Logger.error('ChatHandlers', 'Error in completion callback:', error)
-            event.sender.send('message-error', {
+            // 2. Reasoning delta.
+            else if (metadata?.isReasoning) {
+              fullReasoningContent += content
+
+              sendToRenderer(event, 'message-chunk', {
+                messageId: assistantMessage.id,
+                type: 'reasoning-delta',
+                content: content,
+                reasoningId: metadata.reasoningId
+              })
+            }
+            // 3. Reasoning block ended.
+            else if (metadata?.reasoningEnd) {
+              sendToRenderer(event, 'message-chunk', {
+                messageId: assistantMessage.id,
+                type: 'reasoning-end',
+                reasoningId: metadata.reasoningId
+              })
+            }
+            // 4. Assistant text delta.
+            else if (content) {
+              fullTextContent += content
+
+              sendToRenderer(event, 'message-chunk', {
+                messageId: assistantMessage.id,
+                type: 'text-delta',
+                content: content
+              })
+            }
+
+            // 5. Stream metadata and finish marker.
+            if (done) {
+              // Save usage metadata
+              if (metadata?.usage) {
+                usageMetadata = metadata
+              }
+
+              // Send the completion event
+              const finishMetadata: ChatMessageMetadata = {
+                ...(metadata || {}),
+                citations: citationMetadata
+              }
+              sendToRenderer(event, 'message-chunk', {
+                messageId: assistantMessage.id,
+                type: 'finish',
+                metadata: finishMetadata
+              })
+            }
+          },
+          // onError
+          (error) => {
+            sendToRenderer(event, 'message-error', {
               messageId: assistantMessage.id,
               notebookId: session.notebookId,
-              error: 'Error occurred while processing message'
+              error: error.message
             })
-          } finally {
             cleanupStream(assistantMessage.id)
-          }
-        },
-        { maxTokens: 2048, temperature: 0.2 }
-      )
+          },
+          // onComplete
+          async () => {
+            try {
+              const finalMetadata: ChatMessageMetadata = {
+                ...(usageMetadata || {}),
+                citations: citationMetadata
+              }
 
-      // BUG-05 Fix: Track stream with timestamp for stale cleanup
-      trackStream(assistantMessage.id, abortController)
+              // Update DB with final content (including reasoning). The row may
+              // already be gone when the user deleted this exchange mid-stream;
+              // skip usage accounting and auto-switch in that case.
+              const updated = queries.updateMessageContent(
+                assistantMessage.id,
+                fullTextContent,
+                fullReasoningContent,
+                finalMetadata
+              )
+              if (!updated) return
+
+              let tokensUsed = 0
+              if (usageMetadata?.usage?.totalTokens) {
+                tokensUsed = usageMetadata.usage.totalTokens
+              } else {
+                const userTokens = SessionAutoSwitchService.estimateTokens(content)
+                const assistantTokens = SessionAutoSwitchService.estimateTokens(fullTextContent)
+                tokensUsed = userTokens + assistantTokens
+              }
+
+              Logger.debug('ChatHandlers', `Tokens used in this conversation: ${tokensUsed}`)
+
+              const newSessionId = await sessionAutoSwitchService.recordTokenUsageAndCheckSwitch(
+                sessionId,
+                tokensUsed
+              )
+
+              if (newSessionId) {
+                sendToRenderer(event, 'session-auto-switched', {
+                  oldSessionId: sessionId,
+                  newSessionId
+                })
+              }
+            } catch (error) {
+              Logger.error('ChatHandlers', 'Error in completion callback:', error)
+              sendToRenderer(event, 'message-error', {
+                messageId: assistantMessage.id,
+                notebookId: session.notebookId,
+                error: 'Error occurred while processing message'
+              })
+            } finally {
+              cleanupStream(assistantMessage.id)
+            }
+          },
+          { maxTokens: 2048, temperature: 0.2 }
+        )
+      } catch (error) {
+        cleanupStream(assistantMessage.id)
+        throw error
+      }
+
+      // If the stream already completed/errored, cleanupStream() removed the
+      // timestamp; do not resurrect an aborted controller in activeStreams.
+      if (streamTimestamps.has(assistantMessage.id)) {
+        trackStream(assistantMessage.id, abortController)
+      }
 
       return { messageId: assistantMessage.id, userMessageId: userMessage.id }
     })

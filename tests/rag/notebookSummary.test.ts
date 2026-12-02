@@ -141,6 +141,33 @@ describe('NotebookSummaryService', () => {
     expect(service.isFresh(notebookId)).toBe(true)
   })
 
+  it('ignores reasoning chunks when building the notebook summary', async () => {
+    const { insertDoc, notebookId, NotebookSummaryService } = context!
+
+    insertDoc('Tài liệu A', 'nội dung', 'Tóm tắt A')
+    insertDoc('Tài liệu B', 'nội dung', 'Tóm tắt B')
+
+    const fakeProvider = {
+      getChatProvider: async () => ({
+        sendMessageStream: async (
+          _messages: Array<{ role: string; content: string }>,
+          onChunk: (chunk: { content: string; metadata?: { isReasoning?: boolean } }) => void,
+          _onError: (error: Error) => void,
+          onComplete: () => void
+        ) => {
+          onChunk({ content: 'internal chain of thought', metadata: { isReasoning: true } })
+          onChunk({ content: 'Câu trả lời sạch.' })
+          onComplete()
+          return new AbortController()
+        },
+        getDefaultChatModel: () => 'fake-chat-model'
+      })
+    }
+
+    const service = new NotebookSummaryService(fakeProvider as never)
+    await expect(service.summarize(notebookId)).resolves.toBe('Câu trả lời sạch.')
+  })
+
   it('marks the summary stale when a document changes', async () => {
     const { db, schema, insertDoc, notebookId, NotebookSummaryService } = context!
 

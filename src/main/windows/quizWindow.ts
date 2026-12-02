@@ -7,6 +7,15 @@ import { isAllowedExternalOpenUrl } from '../security/guards'
 
 let quizWindow: BrowserWindow | null = null
 
+function openExternalIfAllowed(url: string): void {
+  void isAllowedExternalOpenUrl(url)
+    .then((allowed) => {
+      if (allowed) return shell.openExternal(url)
+      return undefined
+    })
+    .catch(() => {})
+}
+
 /**
  * Creates the quiz window
  * @param notebookId - notebook ID (used to generate a new quiz)
@@ -55,9 +64,7 @@ export function createQuizWindow(notebookId: string, quizId?: string): void {
   })
 
   quizWindow.webContents.setWindowOpenHandler((details) => {
-    if (isAllowedExternalOpenUrl(details.url)) {
-      void shell.openExternal(details.url)
-    }
+    openExternalIfAllowed(details.url)
     return { action: 'deny' }
   })
 
@@ -68,9 +75,7 @@ export function createQuizWindow(notebookId: string, quizId?: string): void {
     }
 
     event.preventDefault()
-    if (isAllowedExternalOpenUrl(url)) {
-      void shell.openExternal(url)
-    }
+    openExternalIfAllowed(url)
   })
 
   quizWindow.on('closed', () => {

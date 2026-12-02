@@ -256,8 +256,37 @@ function MetadataSummaryPanel({
   const [isReextracting, setIsReextracting] = useState(false)
   const [isReindexing, setIsReindexing] = useState(false)
   const [error, setError] = useState('')
+  // The document list omits the full text to keep the IPC payload small, so
+  // hydrate it on demand for the legal-original check.
+  const [documentContent, setDocumentContent] = useState('')
 
   useEffect(() => setError(''), [document?.id])
+
+  useEffect(() => {
+    const documentId = document?.id
+    if (!documentId) {
+      setDocumentContent('')
+      return
+    }
+    if (document?.content) {
+      setDocumentContent(document.content)
+      return
+    }
+
+    let cancelled = false
+    setDocumentContent('')
+    window.api.knowledge
+      .getDocument(documentId)
+      .then((full) => {
+        if (!cancelled) setDocumentContent(full?.content ?? '')
+      })
+      .catch(() => {
+        if (!cancelled) setDocumentContent('')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [document?.id, document?.content])
 
   if (!document) {
     return <></>
@@ -290,7 +319,7 @@ function MetadataSummaryPanel({
     }
   }
 
-  const isOriginal = isOriginalLegalDocument(document.content || '')
+  const isOriginal = isOriginalLegalDocument(documentContent)
   const hasMetadata = Object.values(existing).some(
     (value) => typeof value === 'string' && value.trim().length > 0
   )

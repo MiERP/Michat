@@ -10,17 +10,21 @@ import { validate } from './validation'
  */
 const ItemSchemas = {
   getItems: z.object({
-    notebookId: z.string()
+    notebookId: z.string().min(1).max(200)
   }),
   updateOrder: z.object({
-    itemId: z.string(),
-    order: z.number()
+    itemId: z.string().min(1).max(200),
+    order: z.number().int().min(0).max(1_000_000)
   }),
   batchUpdateOrder: z.object({
-    updates: z.record(z.string(), z.number())
+    updates: z
+      .record(z.string().min(1).max(200), z.number().int().min(0).max(1_000_000))
+      .refine((value) => Object.keys(value).length <= 500, {
+        message: 'Too many item order updates'
+      })
   }),
   deleteItem: z.object({
-    itemId: z.string(),
+    itemId: z.string().min(1).max(200),
     deleteResource: z.boolean().optional()
   })
 }

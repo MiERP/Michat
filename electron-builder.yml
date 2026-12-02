@@ -28,11 +28,16 @@ extraResources:
     to: .
 win:
   executableName: michat
+  # Release builds fail closed when the signing certificate is missing.
+  forceCodeSigning: true
   # Signing is supplied by CSC_LINK/CSC_KEY_PASSWORD in release CI.
+  signAndEditExecutable: true
   signtoolOptions:
+    # Must match the signing certificate subject; electron-updater verifies
+    # this value before installing an update.
+    publisherName: HAVS
     signingHashAlgorithms:
       - sha256
-  signAndEditExecutable: true
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
@@ -46,8 +51,8 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   hardenedRuntime: true
   extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
+    # Camera/microphone permission descriptions are intentionally absent:
+    # installPermissionHandlers() denies both capabilities.
     - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
     - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
   # Requires APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID in release CI.

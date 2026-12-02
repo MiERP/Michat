@@ -24,7 +24,16 @@ const FLOORS = {
   // GHSA-238p-pmpm-9mq7: prototype pollution bypassing KaTeX trust restrictions.
   katex: '0.18.2',
   // GHSA-6jcc-5g8w-32mx: deepExtend recurses into inherited built-ins.
-  i18next: '26.3.4'
+  i18next: '26.3.4',
+  // Build/CI toolchain advisories fixed in the 2026-12 security pass.
+  'cross-spawn': '7.1.0',
+  flatted: '3.4.2',
+  vite: '7.3.7',
+  rollup: '4.59.0',
+  ws: '8.23.0',
+  'form-data': '4.0.6',
+  browserslist: '4.28.7',
+  picomatch: '4.0.4'
 }
 
 function parseVersion(value) {

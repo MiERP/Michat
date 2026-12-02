@@ -3,6 +3,11 @@ import { isIP } from 'node:net'
 import { isAbsolute, relative, resolve } from 'node:path'
 import * as ipaddr from 'ipaddr.js'
 
+export type HostLookup = (
+  hostname: string,
+  options: { all: true; verbatim: true }
+) => Promise<Array<{ address: string; family: number }>>
+
 /**
  * Ranges that must never be reachable by a user-supplied URL. `ipaddr.process`
  * normalizes IPv4-mapped IPv6 addresses before the range check.
@@ -95,10 +100,18 @@ export function assertLoopbackHttpUrl(url: string, label: string): URL {
   return parsed
 }
 
-export function isAllowedExternalOpenUrl(url: string): boolean {
+/**
+ * True only when the URL is public HTTP(S) after DNS resolution. A hostname
+ * such as `127.0.0.1.nip.io` resolves to loopback and must be rejected even
+ * though the string itself looks public.
+ */
+export async function isAllowedExternalOpenUrl(
+  url: string,
+  lookupFn: HostLookup = lookup
+): Promise<boolean> {
   try {
-    const parsed = assertHttpUrl(url, 'URL')
-    return !isPrivateOrSpecialHostname(parsed.hostname)
+    await assertSafePublicHttpUrl(url, 'URL', lookupFn)
+    return true
   } catch {
     return false
   }
@@ -112,7 +125,8 @@ export interface ValidatedPublicUrl {
 
 export async function assertSafePublicHttpUrl(
   url: string,
-  label: string
+  label: string,
+  lookupFn: HostLookup = lookup
 ): Promise<ValidatedPublicUrl> {
   const parsed = assertHttpUrl(url, label)
   const hostname = normalizeHostname(parsed.hostname)
@@ -125,7 +139,7 @@ export async function assertSafePublicHttpUrl(
     return { url: parsed, addresses: [hostname] }
   }
 
-  const results = await lookup(hostname, { all: true, verbatim: true })
+  const results = await lookupFn(hostname, { all: true, verbatim: true })
   if (results.length === 0) {
     throw new Error(`${label} host could not be resolved`)
   }

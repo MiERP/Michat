@@ -7,9 +7,14 @@ import { z } from 'zod'
 import { Result, Err, Ok } from '../../shared/types/result'
 import Logger from '../../shared/utils/logger'
 
+const MAX_PROMPT_CHARS = 50_000
+const MAX_NOTE_CONTENT_CHARS = 5_000_000
+const MAX_DOCUMENT_CONTENT_CHARS = 5_000_000
+const MAX_METADATA_KEYS = 50
+
 const promptLanguageSchema = z.object({
-  'vi-VN': z.string().optional(),
-  'en-US': z.string().optional()
+  'vi-VN': z.string().max(MAX_PROMPT_CHARS).optional(),
+  'en-US': z.string().max(MAX_PROMPT_CHARS).optional()
 })
 
 const promptsSchema = z.object({
@@ -72,7 +77,9 @@ const apiConfigInputSchema = z
     embeddingBaseUrl: z.string().max(2048).optional(),
     contextWindow: z.number().int().min(2048).max(1_000_000).optional(),
     apiKey: z.string().max(4096).optional(),
-    clearApiKey: z.boolean().optional()
+    clearApiKey: z.boolean().optional(),
+    embeddingApiKey: z.string().max(4096).optional(),
+    clearEmbeddingApiKey: z.boolean().optional()
   })
   .strict()
 
@@ -146,7 +153,7 @@ export const NoteSchemas = {
   createNote: z.object({
     notebookId: z.string().min(1, { message: 'Notebook ID cannot be empty' }),
     title: z.string().max(200, { message: 'Title cannot exceed 200 characters' }),
-    content: z.string()
+    content: z.string().max(MAX_NOTE_CONTENT_CHARS, 'Note content is too large')
   }),
 
   getNotes: z.object({
@@ -161,7 +168,7 @@ export const NoteSchemas = {
     id: z.string().min(1, 'ID cannot be empty'),
     updates: z.object({
       title: z.string().min(1).max(200).optional(),
-      content: z.string().optional()
+      content: z.string().max(MAX_NOTE_CONTENT_CHARS).optional()
     })
   }),
 
@@ -183,20 +190,56 @@ const documentMetadataSchema = z.object({
 })
 
 export const KnowledgeSchemas = {
-  addDocument: z.object({
-    notebookId: z.string().min(1, 'Notebook ID cannot be empty'),
-    options: z.object({
-      title: z.string().min(1, 'Title cannot be empty'),
-      type: z.enum(['file', 'note', 'text']),
-      content: z.string(),
-      sourceUri: z.string().optional(),
-      sourceNoteId: z.string().optional(),
-      mimeType: z.string().optional(),
-      fileSize: z.number().optional(),
-      metadata: z.record(z.string(), z.any()).optional(),
-      chunkOptions: z.any().optional()
+  addDocument: z
+    .object({
+      notebookId: z.string().min(1, 'Notebook ID cannot be empty'),
+      options: z.object({
+        title: z.string().min(1, 'Title cannot be empty').max(500),
+        type: z.enum(['file', 'note', 'text']),
+        content: z.string().max(MAX_DOCUMENT_CONTENT_CHARS, 'Document content is too large'),
+        sourceUri: z.string().max(4096).optional(),
+        sourceNoteId: z.string().max(200).optional(),
+        mimeType: z.string().max(200).optional(),
+        fileSize: z.number().int().nonnegative().optional(),
+        metadata: z
+          .record(z.string().max(100), z.unknown())
+          .refine((value) => Object.keys(value).length <= MAX_METADATA_KEYS, {
+            message: `Metadata cannot exceed ${MAX_METADATA_KEYS} keys`
+          })
+          .optional(),
+        chunkOptions: z
+          .object({
+            chunkSize: z.number().int().min(100).max(10_000).optional(),
+            chunkOverlap: z.number().int().min(0).max(5_000).optional(),
+            separators: z.array(z.string().max(100)).max(20).optional(),
+            minChunkSize: z.number().int().min(0).max(10_000).optional(),
+            maxChunkTokens: z.number().int().min(1).max(100_000).optional(),
+            maxTableRowsPerChunk: z.number().int().min(1).max(10_000).optional()
+          })
+          .strict()
+          .optional()
+      })
     })
-  }),
+    .superRefine((value, ctx) => {
+      const options = value.options.chunkOptions
+      const chunkSize = options?.chunkSize ?? 500
+      const chunkOverlap = options?.chunkOverlap ?? 50
+      if (chunkOverlap >= chunkSize) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['options', 'chunkOptions', 'chunkOverlap'],
+          message: 'chunkOverlap must be smaller than chunkSize'
+        })
+      }
+      const step = Math.max(1, chunkSize - chunkOverlap)
+      if (Math.ceil(value.options.content.length / step) > 20_000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['options', 'content'],
+          message: 'Document would generate too many chunks'
+        })
+      }
+    }),
 
   // S-02: Validate file path to prevent path traversal attacks
   addDocumentFromFile: z.object({
@@ -204,6 +247,7 @@ export const KnowledgeSchemas = {
     filePath: z
       .string()
       .min(1, 'File path cannot be empty')
+      .max(4096, 'File path is too long')
       .refine((p) => !p.includes('..') && !p.includes('%2e%2e') && !p.includes('%2E%2E'), {
         message: 'Invalid file path: path traversal not allowed'
       })
@@ -219,6 +263,7 @@ export const KnowledgeSchemas = {
     folderPath: z
       .string()
       .min(1, 'Folder path cannot be empty')
+      .max(4096, 'Folder path is too long')
       .refine((p) => !p.includes('..') && !p.includes('%2e%2e') && !p.includes('%2E%2E'), {
         message: 'Invalid folder path: path traversal not allowed'
       })
@@ -230,7 +275,9 @@ export const KnowledgeSchemas = {
   }),
 
   getDocuments: z.object({
-    notebookId: z.string().min(1, 'Notebook ID cannot be empty')
+    notebookId: z.string().min(1, 'Notebook ID cannot be empty'),
+    limit: z.number().int().min(1).max(500).optional(),
+    offset: z.number().int().min(0).max(100_000).optional()
   }),
 
   getDocument: z.object({
@@ -249,7 +296,7 @@ export const KnowledgeSchemas = {
   getDocumentPage: z.object({
     documentId: z.string().min(1, 'Document ID cannot be empty'),
     pageNumber: z.number().int().min(1, 'Page number must be >= 1'),
-    highlightText: z.string().optional()
+    highlightText: z.string().max(2000).optional()
   }),
 
   deleteDocument: z.object({
@@ -282,7 +329,7 @@ export const KnowledgeSchemas = {
     notebookId: z.string().min(1, 'Notebook ID cannot be empty'),
     chunkId: z.string().min(1, 'Chunk ID cannot be empty'),
     kind: z.enum(['citation_good', 'citation_bad', 'user_correction']),
-    note: z.string().optional()
+    note: z.string().max(2000).optional()
   }),
 
   setDocumentLifecycle: z.object({

@@ -15,6 +15,7 @@ export interface ChatClientDescriptor {
 /** Configuration passed to a client instance. */
 export interface ClientConfig {
   apiKey?: string
+  embeddingApiKey?: string
   baseUrl?: string
   embeddingBaseUrl?: string
   model?: string
@@ -66,7 +67,9 @@ export interface EmbeddingProvider {
 export interface StoredApiConfig {
   baseUrl: string
   apiKey?: string
+  embeddingApiKey?: string
   __encrypted_apiKey?: boolean
+  __encrypted_embeddingApiKey?: boolean
   /** Legacy fields kept only so old installs can be read; never used. */
   chatModel?: string
   embeddingModel?: string

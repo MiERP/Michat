@@ -150,9 +150,12 @@ describe('chat IPC handlers', () => {
     return { sessionId: session.id }
   }
 
-  function event(): { sender: { send: ReturnType<typeof vi.fn> }; senderFrame: { url: string } } {
+  function event(destroyed = false): {
+    sender: { send: ReturnType<typeof vi.fn>; isDestroyed: () => boolean }
+    senderFrame: { url: string }
+  } {
     return {
-      sender: { send: vi.fn() },
+      sender: { send: vi.fn(), isDestroyed: () => destroyed },
       senderFrame: { url: 'file:///index.html' }
     }
   }
@@ -215,6 +218,19 @@ describe('chat IPC handlers', () => {
       'message-created',
       expect.objectContaining({ sessionId })
     )
+  })
+
+  it('does not throw when the renderer disappears during streaming', async () => {
+    const { sessionId } = createChat()
+    const evt = event(true)
+
+    const result = (await handler('send-message')(evt, {
+      sessionId,
+      content: 'Chào'
+    })) as SendResult
+
+    expect(result.messageId).toBeTruthy()
+    expect(evt.sender.send).not.toHaveBeenCalled()
   })
 
   it('refuses before requiring a chat provider when the notebook is empty', async () => {

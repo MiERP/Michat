@@ -302,7 +302,10 @@ export function registerKnowledgeHandlers(
       Logger.debug('KnowledgeHandlers', 'get-documents:', params.notebookId)
 
       try {
-        const docs = knowledgeService.getDocuments(params.notebookId)
+        const docs = knowledgeService.getDocuments(params.notebookId, {
+          limit: params.limit,
+          offset: params.offset
+        })
         return docs
       } catch (error) {
         Logger.error('KnowledgeHandlers', 'Error getting documents:', error)
@@ -706,7 +709,7 @@ export function registerKnowledgeHandlers(
             }
           }
         } else if (doc.type === 'url' && doc.sourceUri) {
-          if (!isAllowedExternalOpenUrl(doc.sourceUri)) {
+          if (!(await isAllowedExternalOpenUrl(doc.sourceUri))) {
             return { success: false, error: 'Refusing to open a non-public URL' }
           }
           await shell.openExternal(doc.sourceUri)

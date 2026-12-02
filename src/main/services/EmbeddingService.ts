@@ -396,9 +396,27 @@ export class EmbeddingService {
       this.embedSingleWithAdaptiveSplit(provider, parts[1], config, depth + 1)
     ])
 
+    if (leftEmbedding.embedding.length !== rightEmbedding.embedding.length) {
+      throw new Error('Embedding model returned inconsistent vector dimensions for split text')
+    }
+
+    // This remains an approximation: an average vector is not identical to the
+    // embedding of the concatenated text. Weight by text length and normalize
+    // so cosine similarity is less distorted than a plain 50/50 mean.
     const pooled = new Float32Array(leftEmbedding.embedding.length)
+    const leftWeight = parts[0].length
+    const rightWeight = parts[1].length
+    const totalWeight = Math.max(1, leftWeight + rightWeight)
+    let norm = 0
     for (let i = 0; i < pooled.length; i++) {
-      pooled[i] = (leftEmbedding.embedding[i] + rightEmbedding.embedding[i]) / 2
+      pooled[i] =
+        (leftEmbedding.embedding[i] * leftWeight + rightEmbedding.embedding[i] * rightWeight) /
+        totalWeight
+      norm += pooled[i] * pooled[i]
+    }
+    norm = Math.sqrt(norm)
+    if (norm > 0) {
+      for (let i = 0; i < pooled.length; i++) pooled[i] /= norm
     }
 
     return {

@@ -214,8 +214,8 @@ const api = {
       ipcRenderer.invoke('knowledge:search', { notebookId, query, options }),
 
     // Document management
-    getDocuments: (notebookId: string) =>
-      ipcRenderer.invoke('knowledge:get-documents', { notebookId }),
+    getDocuments: (notebookId: string, options?: { limit?: number; offset?: number }) =>
+      ipcRenderer.invoke('knowledge:get-documents', { notebookId, ...options }),
     getDocument: (documentId: string) =>
       ipcRenderer.invoke('knowledge:get-document', { documentId }),
     updateDocumentMetadata: (documentId: string, metadata: DocumentMetadata) =>

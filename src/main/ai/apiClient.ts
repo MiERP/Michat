@@ -208,9 +208,22 @@ class ApiClient {
   constructor(private readonly configManager: ApiConfigManager) {}
 
   private cacheKey(kind: ClientKind, config: StoredApiConfig, model: string): string {
-    return [kind, config.baseUrl, model, config.embeddingBaseUrl ?? '', config.apiKey ?? ''].join(
-      '\u0000'
-    )
+    return [
+      kind,
+      config.baseUrl,
+      model,
+      config.embeddingBaseUrl ?? '',
+      config.apiKey ?? '',
+      config.embeddingApiKey ?? ''
+    ].join('\u0000')
+  }
+
+  /** A distinct embedding origin gets its own credential, never the chat key. */
+  private embeddingApiKeyFor(config: StoredApiConfig): string | undefined {
+    if (!config.embeddingBaseUrl) return config.apiKey
+    const base = config.baseUrl.replace(/\/$/, '')
+    const embedding = config.embeddingBaseUrl.replace(/\/$/, '')
+    return embedding === base ? config.apiKey : config.embeddingApiKey
   }
 
   /**
@@ -505,17 +518,18 @@ class ApiClient {
       }
     }
 
-    const model = await this.discoverModel(endpoint, config.apiKey, 'embedding')
+    const embeddingApiKey = this.embeddingApiKeyFor(config)
+    const model = await this.discoverModel(endpoint, embeddingApiKey, 'embedding')
     if (!model) return { ok: false, endpoint, message: embeddingNoModelMessage(endpoint) }
-    return this.readinessFor(endpoint, config.apiKey, model)
+    return this.readinessFor(endpoint, embeddingApiKey, model)
   }
 
   /** Readiness for an unsaved Test Connection draft. Does not touch the cache. */
   private async readinessForDraft(
     endpoint: string,
-    apiKey: string | undefined
+    embeddingApiKey: string | undefined
   ): Promise<EmbeddingTestResult> {
-    const discovery = await this.fetchModelIdsFor(endpoint, apiKey)
+    const discovery = await this.fetchModelIdsFor(endpoint, embeddingApiKey)
     if ('error' in discovery) {
       return {
         ok: false,
@@ -525,7 +539,7 @@ class ApiClient {
     }
     const model = this.chooseEmbeddingModel(discovery.ids)
     if (!model) return { ok: false, endpoint, message: embeddingNoModelMessage(endpoint) }
-    return this.probeEmbeddingAt(endpoint, model, apiKey)
+    return this.probeEmbeddingAt(endpoint, model, embeddingApiKey)
   }
 
   private async createClient(
@@ -543,9 +557,10 @@ class ApiClient {
         ? normalizeBaseUrl(config.embeddingBaseUrl, 'Embedding API base URL')
         : undefined
     const endpoint = kind === 'embedding' ? (embeddingBaseUrl ?? baseUrl) : baseUrl
+    const endpointApiKey = kind === 'embedding' ? this.embeddingApiKeyFor(config) : config.apiKey
     // Model choice belongs to the external server. Legacy saved ids are
     // intentionally ignored so upgrading does not keep a stale alias alive.
-    const model = await this.discoverModel(endpoint, config.apiKey, kind)
+    const model = await this.discoverModel(endpoint, endpointApiKey, kind)
     if (!model) return null
 
     const key = this.cacheKey(kind, config, model)
@@ -556,7 +571,7 @@ class ApiClient {
     // advertises its chat model even when it was started without --embeddings.
     // Readiness is the sole embedding-capability gate.
     if (kind === 'embedding') {
-      const readiness = await this.readinessFor(endpoint, config.apiKey, model)
+      const readiness = await this.readinessFor(endpoint, endpointApiKey, model)
       if (!readiness.ok) {
         Logger.warn(
           'ApiClient',
@@ -576,6 +591,7 @@ class ApiClient {
     client.configure({
       baseUrl,
       apiKey: config.apiKey,
+      embeddingApiKey: config.embeddingApiKey,
       model,
       embeddingBaseUrl
     })
@@ -628,6 +644,8 @@ class ApiClient {
     embeddingBaseUrl?: string
     apiKey?: string
     clearApiKey?: boolean
+    embeddingApiKey?: string
+    clearEmbeddingApiKey?: boolean
   }): Promise<ApiTestResult> {
     const config = await this.configManager.getConfig()
     const baseUrlRaw = (draft?.baseUrl ?? config.baseUrl).trim()
@@ -645,6 +663,9 @@ class ApiClient {
 
     let apiKey = draft?.apiKey?.trim() || config.apiKey
     if (draft?.clearApiKey) apiKey = undefined
+
+    let embeddingApiKey = draft?.embeddingApiKey?.trim() || config.embeddingApiKey
+    if (draft?.clearEmbeddingApiKey) embeddingApiKey = undefined
 
     const embeddingBaseRaw = draft
       ? (draft.embeddingBaseUrl ?? '').trim()
@@ -673,6 +694,9 @@ class ApiClient {
         endpointError = errorMessage(error)
       }
     }
+
+    const usesSeparateEmbeddingEndpoint = Boolean(embeddingBaseRaw) && embeddingEndpoint !== baseUrl
+    const effectiveEmbeddingKey = usesSeparateEmbeddingEndpoint ? embeddingApiKey : apiKey
 
     // Both halves are independent; run them concurrently so a slow chat check
     // cannot stack on top of the embedding probe beyond the IPC timeout.
@@ -728,7 +752,7 @@ class ApiClient {
           endpoint: embeddingBaseRaw || baseUrl,
           message: endpointError
         })
-      : this.readinessForDraft(embeddingEndpoint, apiKey)
+      : this.readinessForDraft(embeddingEndpoint, effectiveEmbeddingKey)
 
     const [chatResult, embedding] = await Promise.all([chatPromise, embeddingPromise])
 

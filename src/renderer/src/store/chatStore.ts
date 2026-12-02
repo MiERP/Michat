@@ -307,13 +307,18 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       if (result.success) {
         Logger.info('ChatStore', 'Message aborted successfully')
 
-        // Clean up the streaming state immediately
-        state.setStreamingMessage(notebookId, null)
+        // A newer stream may have started while the abort IPC was in flight.
+        // Only clear the notebook flag if it still belongs to the aborted message.
+        const current = get()
+        if (current.streamingMessages[notebookId] === messageId) {
+          current.setStreamingMessage(notebookId, null)
+        }
 
-        // Clean up the cache
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { [messageId]: _removed, ...rest } = get().messageToNotebook
-        set({ messageToNotebook: rest })
+        set((currentState) => {
+          const rest = { ...currentState.messageToNotebook }
+          delete rest[messageId]
+          return { messageToNotebook: rest }
+        })
       } else {
         Logger.warn('ChatStore', `Failed to abort: ${result.reason}`)
       }
@@ -467,13 +472,18 @@ export function setupChatListeners() {
           )
         }))
 
-        // Streaming complete
-        store.setStreamingMessage(cached.notebookId, null)
+        // Streaming complete. Do not clear a newer stream that started while
+        // this finish event was queued.
+        const current = useChatStore.getState()
+        if (current.streamingMessages[cached.notebookId] === messageId) {
+          current.setStreamingMessage(cached.notebookId, null)
+        }
 
-        // Clean up the cache
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { [messageId]: _removed, ...rest } = store.messageToNotebook
-        useChatStore.setState({ messageToNotebook: rest })
+        useChatStore.setState((state) => {
+          const rest = { ...state.messageToNotebook }
+          delete rest[messageId]
+          return { messageToNotebook: rest }
+        })
         break
       }
     }
@@ -542,10 +552,15 @@ export function setupChatListeners() {
         : state.messages
     }))
 
-    store.setStreamingMessage(notebookId, null)
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { [messageId]: _removed, ...rest } = store.messageToNotebook
-    useChatStore.setState({ messageToNotebook: rest })
+    const current = useChatStore.getState()
+    if (current.streamingMessages[notebookId] === messageId) {
+      current.setStreamingMessage(notebookId, null)
+    }
+    useChatStore.setState((state) => {
+      const rest = { ...state.messageToNotebook }
+      delete rest[messageId]
+      return { messageToNotebook: rest }
+    })
   })
 
   // Listen for session auto switch

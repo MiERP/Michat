@@ -409,7 +409,7 @@ app.whenReady().then(async () => {
     // Handle open external URL request
     ipcMain.handle('open-external-url', async (_event, url: string) => {
       try {
-        if (!isAllowedExternalOpenUrl(url)) {
+        if (!(await isAllowedExternalOpenUrl(url))) {
           throw new Error('Only public http/https URLs can be opened')
         }
 

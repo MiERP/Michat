@@ -138,10 +138,13 @@ export class OpenAICompatibleClient implements ChatProvider, EmbeddingProvider {
         : String(this.config.baseUrl || '').replace(/\/$/, '')
 
     if (embedBaseUrl && embedBaseUrl !== this.config.baseUrl) {
+      // A distinct embedding origin must never inherit the chat credential
+      // unless the user explicitly configured one for that endpoint.
+      const embeddingApiKey = config.embeddingApiKey ?? this.config.embeddingApiKey ?? ''
       this.aiProviderEmbed = createOpenAICompatible({
         name: `${this.name}-embed`,
         baseURL: effectiveEmbedBaseUrl,
-        apiKey: config.apiKey || '',
+        apiKey: embeddingApiKey,
         fetch: redirectRefusingFetch
       })
     } else {

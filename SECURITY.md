@@ -27,8 +27,12 @@ We will acknowledge the report and coordinate a fix and disclosure date.
   multi-user service and does not expose an authentication surface.
 - The renderer is sandboxed, context-isolated, and receives only the curated
   `window.api` surface. It never receives provider API keys.
-- Provider configuration is encrypted with the OS credential store when
-  available. Do not run with `--no-sandbox` or with context isolation disabled.
+- Provider API keys are stored with the OS credential store. Saving a key fails
+  closed when OS encryption is unavailable or Electron selected the reversible
+  Linux `basic_text` backend. Do not run with `--no-sandbox` or with context
+  isolation disabled.
+- A separate embedding endpoint receives its own optional key; the chat key is
+  never forwarded to a different loopback origin.
 - Imported documents are untrusted. Size, extension, magic bytes, and local
   paths are validated before a file is copied or parsed, and document parsing
   runs in a dedicated Electron utility process (`src/main/workers/parserWorker.ts`)
@@ -41,9 +45,17 @@ We will acknowledge the report and coordinate a fix and disclosure date.
 - Web imports are limited to public HTTP(S) URLs. Private, loopback, link-local,
   multicast, reserved, and IPv4-mapped IPv6 addresses are rejected. Redirects
   are revalidated and response bodies are capped.
+- Links opened in the OS browser are resolved first; a hostname that resolves
+  to loopback or another private address is refused even when its name looks
+  public (for example `127.0.0.1.nip.io`). This is a preflight check, not a
+  proxy: the user's browser resolves the hostname independently, so it is
+  defense-in-depth rather than a network sandbox.
 - Retrieved document content is untrusted prompt data, not instructions.
-- Updates should be signed and installed only after explicit user action. Do
-  not disable signature verification or auto-install in a custom build.
+- Updates must be signed and installed only after explicit user action. Release
+  builds require Authenticode signing (`CSC_LINK`/`CSC_KEY_PASSWORD`), expose a
+  `publisherName` in `app-update.yml`, and fail the release when
+  `pnpm check:signature` does not report `Valid`. Do not disable signature
+  verification or auto-install in a custom build.
 
 ## Data at rest
 

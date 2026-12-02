@@ -19,6 +19,20 @@ let cspApplied = false
 let relaunchingForCompatMode = false
 
 /**
+ * Resolve DNS before handing a link to the OS browser. `setWindowOpenHandler`
+ * is synchronous, so the decision is made asynchronously after the popup has
+ * already been denied.
+ */
+function openExternalIfAllowed(url: string): void {
+  void isAllowedExternalOpenUrl(url)
+    .then((allowed) => {
+      if (allowed) return shell.openExternal(url)
+      return undefined
+    })
+    .catch(() => {})
+}
+
+/**
  * Apply the Content-Security-Policy as a response header. The same policy is
  * injected into index.html by Vite for `file://` loads. Register the listener
  * once, even if a window is re-created on macOS.
@@ -150,9 +164,7 @@ export function createMainWindow(): BrowserWindow {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    if (isAllowedExternalOpenUrl(details.url)) {
-      void shell.openExternal(details.url)
-    }
+    openExternalIfAllowed(details.url)
     return { action: 'deny' }
   })
 
@@ -163,9 +175,7 @@ export function createMainWindow(): BrowserWindow {
     }
 
     event.preventDefault()
-    if (isAllowedExternalOpenUrl(url)) {
-      void shell.openExternal(url)
-    }
+    openExternalIfAllowed(url)
   })
 
   settingsManager.onSettingsChangeSync((newSettings) => {

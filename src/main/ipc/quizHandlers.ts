@@ -14,10 +14,12 @@ const QuizSchemas = {
     notebookId: z.string().min(1),
     options: z
       .object({
-        documentIds: z.array(z.string().min(1)).max(50).optional(),
-        questionCount: z.number().int().min(1).max(50).optional()
+        documentIds: z.array(z.string().min(1).max(200)).max(50).optional(),
+        questionCount: z.number().int().min(1).max(50).optional(),
+        difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
+        customPrompt: z.string().max(10_000).optional()
       })
-      .passthrough()
+      .strict()
       .optional()
   }),
   getLatest: z.object({ notebookId: z.string().min(1) }),

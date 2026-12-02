@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example v2.2.6)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed Windows release
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # Configure this environment with required reviewers and put CSC_* secrets
+    # in it; signing never runs without that protection.
+    environment: release-signing
+    outputs:
+      tag: ${{ steps.tag.outputs.value }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Always build the requested tag, including workflow_dispatch.
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+          # Never persist the GitHub token in the workspace used by pnpm/build scripts.
+          persist-credentials: false
+
+      - name: Verify release commit is on main
+        shell: bash
+        run: |
+          git fetch origin main --no-tags
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "Refusing to sign a commit that is not on origin/main" >&2
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.29.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        env:
+          RELEASE_TAG_INPUT: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          TAG="$RELEASE_TAG_INPUT"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          if [[ "${TAG#v}" != "$PACKAGE_VERSION" ]]; then
+            echo "Release tag $TAG does not match package.json version $PACKAGE_VERSION" >&2
+            exit 1
+          fi
+          echo "value=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Release checks
+        shell: bash
+        run: |
+          pnpm check:version
+          pnpm typecheck
+          pnpm lint
+          pnpm test
+          pnpm test:rag
+          pnpm check:security
+          pnpm check:encoding
+          pnpm check:cjk
+          pnpm check:migrations
+
+      - name: Build signed installer
+        env:
+          # Scoped to the signing step only; never exposed to install/test scripts.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: pnpm release:build
+
+      - name: Verify Authenticode publisher and package metadata
+        run: pnpm check:signature
+
+      - name: Verify asar contents
+        run: node scripts/check-asar.cjs dist/win-unpacked/resources/app.asar
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          if-no-files-found: error
+          path: |
+            dist/michat-*-setup.exe
+            dist/michat-*-setup.exe.blockmap
+            dist/latest.yml
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.tag }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="$RELEASE_TAG"
+          VERSION="${TAG#v}"
+          gh release create "$TAG" \
+            "dist/michat-${VERSION}-setup.exe" \
+            "dist/michat-${VERSION}-setup.exe.blockmap" \
+            "dist/latest.yml" \
+            --title "MiChat $VERSION" \
+            --notes-file "CHANGELOG.md" \
+            --verify-tag

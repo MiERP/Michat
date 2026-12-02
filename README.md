@@ -133,7 +133,9 @@ Get the latest build from
 - Windows installer: `michat-<version>-setup.exe`
 - Source archives for every tag
 
-Local builds are unsigned, so Windows SmartScreen may show a warning.
+Local test builds (`pnpm build:win:unsigned`) are unsigned, so Windows SmartScreen
+may show a warning. Release builds (`pnpm release:build`) require an Authenticode
+certificate and fail closed when signing credentials are missing.
 
 ---
 
@@ -227,8 +229,9 @@ pnpm dev              # development app
 pnpm build            # typecheck + main/preload/renderer bundles
 pnpm test             # unit and integration tests
 pnpm test:e2e         # Playwright Electron smoke test
-pnpm build:win        # Windows installer
-pnpm release:build    # version check + Windows installer
+pnpm build:win        # signed Windows installer (requires CSC_LINK/CSC_KEY_PASSWORD)
+pnpm build:win:unsigned # local unsigned installer for testing
+pnpm release:build    # version check + signed Windows installer
 ```
 
 `package.json` is the single source of truth for the version. Use

@@ -151,6 +151,20 @@ describe('chat navigation and concurrent streams', () => {
     ).toBe(true)
   })
 
+  it('does not clear a newer streaming message when an earlier abort finishes', async () => {
+    const pending = deferred<{ success: boolean }>()
+    window.api.abortMessage = vi.fn(() => pending.promise)
+    useChatStore.setState({
+      streamingMessages: { a: 'reply-a' },
+      messageToNotebook: { 'reply-a': { notebookId: 'a', content: '', reasoningContent: '' } }
+    })
+    const aborting = useChatStore.getState().abortMessage('a')
+    useChatStore.setState({ streamingMessages: { a: 'reply-b' } })
+    pending.resolve({ success: true })
+    await aborting
+    expect(useChatStore.getState().streamingMessages.a).toBe('reply-b')
+  })
+
   it('preserves a new stream cache when an earlier abort finishes', async () => {
     const pending = deferred<{ success: boolean }>()
     window.api.abortMessage = vi.fn(() => pending.promise)

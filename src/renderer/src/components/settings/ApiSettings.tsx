@@ -26,8 +26,10 @@ export default function ApiSettings(): ReactElement {
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [embeddingBaseUrl, setEmbeddingBaseUrl] = useState('')
+  const [embeddingApiKey, setEmbeddingApiKey] = useState('')
   const [contextWindow, setContextWindow] = useState('8192')
   const [clearApiKey, setClearApiKey] = useState(false)
+  const [clearEmbeddingApiKey, setClearEmbeddingApiKey] = useState(false)
   const [encryptionAvailable, setEncryptionAvailable] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -39,7 +41,9 @@ export default function ApiSettings(): ReactElement {
     setEmbeddingBaseUrl(value.embeddingBaseUrl ?? '')
     setContextWindow(String(value.contextWindow))
     setApiKey('')
+    setEmbeddingApiKey('')
     setClearApiKey(false)
+    setClearEmbeddingApiKey(false)
   }, [])
 
   useEffect(() => {
@@ -56,7 +60,9 @@ export default function ApiSettings(): ReactElement {
         baseUrl,
         embeddingBaseUrl,
         apiKey: apiKey || undefined,
-        clearApiKey
+        clearApiKey,
+        embeddingApiKey: embeddingApiKey || undefined,
+        clearEmbeddingApiKey
       })
       setTestState({
         status: result.ok ? 'ok' : 'error',
@@ -81,7 +87,9 @@ export default function ApiSettings(): ReactElement {
         embeddingBaseUrl,
         contextWindow: Number(contextWindow) || 8192,
         apiKey: apiKey || undefined,
-        clearApiKey
+        clearApiKey,
+        embeddingApiKey: embeddingApiKey || undefined,
+        clearEmbeddingApiKey
       })
       applyConfig(next)
       setSaved(true)
@@ -169,6 +177,46 @@ export default function ApiSettings(): ReactElement {
             placeholder="http://127.0.0.1:8081/v1"
             spellCheck={false}
           />
+        </Field>
+
+        <Field>
+          <FieldContent>
+            <FieldLabel htmlFor="api-embedding-key">{t('apiEmbeddingApiKey')}</FieldLabel>
+            <FieldDescription>
+              {config?.hasEmbeddingApiKey && !clearEmbeddingApiKey
+                ? t('apiEmbeddingApiKeyStored')
+                : t('apiEmbeddingApiKeyDesc')}
+            </FieldDescription>
+          </FieldContent>
+          <Input
+            id="api-embedding-key"
+            type="password"
+            value={embeddingApiKey}
+            onChange={(event) => {
+              setEmbeddingApiKey(event.target.value)
+              setClearEmbeddingApiKey(false)
+              setSaved(false)
+            }}
+            placeholder={
+              config?.hasEmbeddingApiKey ? '••••••••' : t('apiEmbeddingApiKeyPlaceholder')
+            }
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {config?.hasEmbeddingApiKey && (
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={clearEmbeddingApiKey}
+                onChange={(event) => {
+                  setClearEmbeddingApiKey(event.target.checked)
+                  setEmbeddingApiKey('')
+                  setSaved(false)
+                }}
+              />
+              {t('clearEmbeddingApiKey')}
+            </label>
+          )}
         </Field>
 
         <Field>

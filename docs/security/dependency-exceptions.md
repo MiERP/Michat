@@ -25,3 +25,13 @@ provider packages that pull them in, is upgraded — the overrides must stay in
 place until those dependencies declare the patched range themselves. New high
 or critical advisories must be fixed or added here with an explicit
 reachability argument before release.
+
+## Dev-only advisories (reviewed 2026-12-02)
+
+`pnpm audit --audit-level=high` including devDependencies reports **0 critical
+and 0 high** advisories after the December 2026 toolchain update. The remaining
+moderate/low entries are build-time only (`esbuild` dev server, `vitest` mock,
+`minimatch`/`glob` path handling, `@humanfs/node`, `@babel/core` source maps)
+and are not part of the packaged runtime. They are tracked for the next
+toolchain bump; `pnpm security:audit` (production only) remains the release
+gate and is clean.

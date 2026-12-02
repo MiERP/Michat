@@ -19,6 +19,9 @@ import Logger from '../../shared/utils/logger'
 /** Trần cứng số từ của tóm tắt notebook. */
 export const NOTEBOOK_SUMMARY_MAX_WORDS = 120
 
+/** A stalled local server must not keep a background summary job forever. */
+const SUMMARY_TIMEOUT_MS = 60_000
+
 export interface NotebookSummary {
   summary: string
   generatedAt: string
@@ -190,6 +193,7 @@ export class NotebookSummaryService {
     let raw = ''
     let controller: AbortController | undefined
     let settled = false
+    let timer: NodeJS.Timeout | undefined
 
     const onAbort = (): void => {
       controller?.abort()
@@ -200,13 +204,21 @@ export class NotebookSummaryService {
         const finish = (fn: () => void): void => {
           if (settled) return
           settled = true
+          clearTimeout(timer)
           fn()
         }
+
+        timer = setTimeout(() => {
+          controller?.abort()
+          finish(() => reject(new Error('Notebook summary timed out')))
+        }, SUMMARY_TIMEOUT_MS)
+        timer.unref?.()
 
         void provider
           .sendMessageStream(
             [{ role: 'user', content: prompt }],
-            (chunk: { content: string }) => {
+            (chunk) => {
+              if (chunk.metadata?.isReasoning) return
               raw += chunk.content
             },
             (error: Error) => finish(() => reject(error)),

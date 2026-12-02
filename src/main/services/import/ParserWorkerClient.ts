@@ -150,7 +150,13 @@ export class ParserWorkerClient {
     if (!process.versions.electron) return null
 
     const utilityProcess = (electronModule as Partial<typeof electronModule>).utilityProcess
-    if (!utilityProcess || typeof utilityProcess.fork !== 'function') return null
+    if (!utilityProcess || typeof utilityProcess.fork !== 'function') {
+      // Never silently downgrade document parsing to the main process inside
+      // Electron; that would remove the crash/OOM boundary promised by the app.
+      throw new Error(
+        'The isolated document parser is unavailable in this Electron build; refusing to parse in the main process'
+      )
+    }
 
     return (modulePath) =>
       utilityProcess.fork(modulePath, [], {

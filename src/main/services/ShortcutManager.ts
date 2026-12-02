@@ -13,6 +13,7 @@ export class ShortcutManager {
   private mainWindow: BrowserWindow | null = null
   private shortcuts: ShortcutConfig[] = []
   private keyboardHandler: ((event: Electron.Event, input: Electron.Input) => void) | null = null
+  private pendingAttach: (() => void) | null = null
 
   constructor(store: Store<StoreSchema>) {
     this.store = store
@@ -22,6 +23,19 @@ export class ShortcutManager {
    * Set the main window reference
    */
   setMainWindow(window: BrowserWindow): void {
+    const previous = this.mainWindow
+    if (previous) {
+      const destroyed = typeof previous.isDestroyed === 'function' && previous.isDestroyed()
+      if (!destroyed) {
+        if (this.keyboardHandler) {
+          previous.webContents.removeListener('before-input-event', this.keyboardHandler)
+        }
+        if (this.pendingAttach) {
+          previous.webContents.removeListener('did-finish-load', this.pendingAttach)
+        }
+      }
+    }
+    this.pendingAttach = null
     this.mainWindow = window
   }
 
@@ -55,14 +69,26 @@ export class ShortcutManager {
       this.handleKeyboardEvent(event, input)
     }
 
-    // Wait until webContents is ready before registering
+    // Wait until webContents is ready before registering. Keep at most one
+    // pending attach; shortcut edits during load must not stack handlers.
     if (this.mainWindow.webContents.isLoading()) {
-      this.mainWindow.webContents.once('did-finish-load', () => {
-        this.mainWindow!.webContents.on('before-input-event', this.keyboardHandler!)
-      })
+      if (!this.pendingAttach) {
+        const attach = (): void => {
+          this.pendingAttach = null
+          this.attachKeyboardHandler()
+        }
+        this.pendingAttach = attach
+        this.mainWindow.webContents.once('did-finish-load', attach)
+      }
     } else {
-      this.mainWindow.webContents.on('before-input-event', this.keyboardHandler)
+      this.attachKeyboardHandler()
     }
+  }
+
+  private attachKeyboardHandler(): void {
+    if (!this.mainWindow || !this.keyboardHandler) return
+    this.mainWindow.webContents.removeListener('before-input-event', this.keyboardHandler)
+    this.mainWindow.webContents.on('before-input-event', this.keyboardHandler)
   }
 
   /**
@@ -109,6 +135,17 @@ export class ShortcutManager {
    * Unregister all shortcuts
    */
   unregisterShortcuts(): void {
+    const window = this.mainWindow
+    const alive =
+      Boolean(window) && typeof window!.isDestroyed === 'function' && !window!.isDestroyed()
+    if (alive && this.keyboardHandler) {
+      window!.webContents.removeListener('before-input-event', this.keyboardHandler)
+    }
+    if (alive && this.pendingAttach) {
+      window!.webContents.removeListener('did-finish-load', this.pendingAttach)
+    }
+    this.pendingAttach = null
+    this.keyboardHandler = null
     // Clear the menu (removes all shortcuts)
     Menu.setApplicationMenu(null)
   }

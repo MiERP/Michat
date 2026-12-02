@@ -75,12 +75,16 @@ lines continue to use the existing 200-char `logSafe`. The loopback guard error
 
 Thread the unsaved draft through every layer:
 
-- `ApiSettings.handleTest` sends `{ baseUrl, embeddingBaseUrl, apiKey, clearApiKey }`.
-- `apiHandlers.testConnection` forwards `embeddingBaseUrl` to
-  `apiClient.testConnection`.
-- `ApiClient.testConnection(draft)` draft type gains `embeddingBaseUrl?: string`.
-- If `draft.apiKey` is absent but a stored key exists, the stored key is used for
-  both checks (same rule as today); `clearApiKey` removes it.
+- `ApiSettings.handleTest` sends `{ baseUrl, embeddingBaseUrl, apiKey, clearApiKey,
+  embeddingApiKey, clearEmbeddingApiKey }`.
+- `apiHandlers.testConnection` forwards `embeddingBaseUrl` and the embedding key
+  to `apiClient.testConnection`.
+- `ApiClient.testConnection(draft)` draft type gains `embeddingBaseUrl?: string`,
+  `embeddingApiKey?: string`, and `clearEmbeddingApiKey?: boolean`.
+- If `draft.apiKey` is absent but a stored key exists, the stored chat key is used
+  for the chat check. A distinct embedding origin uses `embeddingApiKey` when
+  configured and never inherits the chat key; `clearApiKey` /
+  `clearEmbeddingApiKey` remove their respective keys.
 
 The chat check stays `GET /models` on `draft.baseUrl`. The embedding check runs the
 same readiness probe against `draft.embeddingBaseUrl?.trim() || draft.baseUrl`

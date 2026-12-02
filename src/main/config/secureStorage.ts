@@ -14,7 +14,7 @@ import Logger from '../../shared/utils/logger'
 export function encryptString(plainText: string): string | null {
   try {
     // Check whether encryption is available
-    if (!safeStorage.isEncryptionAvailable()) {
+    if (!isEncryptionAvailable()) {
       Logger.warn('SecureStorage', 'Encryption not available on this platform')
       return null
     }
@@ -47,18 +47,33 @@ export function decryptString(encryptedBase64: string): string | null {
   }
 }
 
+/** Electron's Linux `basic_text` backend is reversible with a hard-coded key. */
+export function isSecureStorageBackend(backend: string): boolean {
+  return backend !== 'basic_text' && backend !== 'unknown'
+}
+
 /**
- * Checks whether encryption is available
+ * Checks whether encryption is available and uses a meaningful OS backend.
+ * Electron's Linux `basic_text` backend is reversible with a hard-coded key,
+ * so it must not be treated as secure storage for API credentials.
  */
 export function isEncryptionAvailable(): boolean {
-  return safeStorage.isEncryptionAvailable()
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return false
+    if (process.platform === 'linux') {
+      if (!isSecureStorageBackend(safeStorage.getSelectedStorageBackend())) return false
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
  * Encrypts the sensitive fields of an object
  * @param obj object containing sensitive data
  * @param sensitiveFields array of field names to encrypt
- * @returns the encrypted object (the original object is mutated)
+ * @returns a copy of the object with the sensitive fields encrypted
  */
 export function encryptObjectFields<T extends Record<string, unknown>>(
   obj: T,
@@ -68,6 +83,8 @@ export function encryptObjectFields<T extends Record<string, unknown>>(
 
   for (const field of sensitiveFields) {
     const value = result[field]
+    // Never double-encrypt a field saved by an earlier pass.
+    if (result[`__encrypted_${field}`]) continue
     if (field in result && typeof value === 'string') {
       const encrypted = encryptString(value)
       if (encrypted) {
@@ -85,7 +102,7 @@ export function encryptObjectFields<T extends Record<string, unknown>>(
  * Decrypts the sensitive fields of an object
  * @param obj object containing encrypted data
  * @param sensitiveFields array of field names to decrypt
- * @returns the decrypted object (the original object is mutated)
+ * @returns a copy of the object with the sensitive fields decrypted
  */
 export function decryptObjectFields<T extends Record<string, unknown>>(
   obj: T,
@@ -101,6 +118,11 @@ export function decryptObjectFields<T extends Record<string, unknown>>(
       const decrypted = decryptString(value)
       if (decrypted) {
         result[field] = decrypted
+      } else {
+        // Never hand a ciphertext blob to callers as if it were the secret
+        // (for example when the OS keyring is unavailable after a restore).
+        delete result[field]
+        Logger.warn('SecureStorage', `Failed to decrypt ${field}; the credential was dropped`)
       }
       // Remove the encryption marker
       delete result[encryptedMarker]

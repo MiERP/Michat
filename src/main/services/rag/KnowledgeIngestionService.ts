@@ -94,11 +94,20 @@ export class KnowledgeIngestionService {
       )
       return documentId
     } catch (error) {
-      await this.deps.documentIndexer.cleanupDocumentIndex(notebookId, documentId)
-      db.update(documents)
-        .set({ status: 'failed', errorMessage: (error as Error).message, updatedAt: new Date() })
-        .where(eq(documents.id, documentId))
-        .run()
+      try {
+        await this.deps.documentIndexer.cleanupDocumentIndex(notebookId, documentId)
+      } catch (cleanupError) {
+        Logger.warn(
+          'KnowledgeService',
+          'Index cleanup failed after addDocument error:',
+          cleanupError
+        )
+      } finally {
+        db.update(documents)
+          .set({ status: 'failed', errorMessage: (error as Error).message, updatedAt: new Date() })
+          .where(eq(documents.id, documentId))
+          .run()
+      }
       Logger.error('KnowledgeService', 'Failed to add document:', error)
       throw error
     }
@@ -138,13 +147,16 @@ export class KnowledgeIngestionService {
         })
         .run()
 
-      const parseResult = await this.deps.parserWorker.parseFile(filePath)
+      // Parse the validated managed copy, not the original path. The original
+      // can be edited or replaced between validation and this request.
+      const parseTarget = localFilePath ?? filePath
+      const parseResult = await this.deps.parserWorker.parseFile(parseTarget)
       const normalizedResult = this.deps.markdownNormalizer.normalize(parseResult)
       const normalizedContent = normalizedResult.content
       const contentHash = createHash('md5').update(parseResult.content).digest('hex')
       const contentMdHash = createHash('md5').update(normalizedContent).digest('hex')
-      const fileInfo = await stat(filePath).catch(() => undefined)
-      const fileBytes = await readFile(filePath).catch(() => undefined)
+      const fileInfo = await stat(parseTarget).catch(() => undefined)
+      const fileBytes = await readFile(parseTarget).catch(() => undefined)
       const fileMd5 = fileBytes ? createHash('md5').update(fileBytes).digest('hex') : undefined
 
       const docType =
@@ -191,17 +203,36 @@ export class KnowledgeIngestionService {
       )
       return documentId
     } catch (error) {
-      if (localFilePath) await this.deps.fileStore.deleteLocalFile(localFilePath)
-      await this.deps.documentIndexer.cleanupDocumentIndex(notebookId, documentId)
-      db.update(documents)
-        .set({
-          status: 'failed',
-          localFilePath: null,
-          errorMessage: (error as Error).message,
-          updatedAt: new Date()
-        })
-        .where(eq(documents.id, documentId))
-        .run()
+      if (localFilePath) {
+        try {
+          await this.deps.fileStore.deleteLocalFile(localFilePath)
+        } catch (cleanupError) {
+          Logger.warn(
+            'KnowledgeService',
+            'Failed to delete local copy after import error:',
+            cleanupError
+          )
+        }
+      }
+      try {
+        await this.deps.documentIndexer.cleanupDocumentIndex(notebookId, documentId)
+      } catch (cleanupError) {
+        Logger.warn(
+          'KnowledgeService',
+          'Index cleanup failed after addDocumentFromFile error:',
+          cleanupError
+        )
+      } finally {
+        db.update(documents)
+          .set({
+            status: 'failed',
+            localFilePath: null,
+            errorMessage: (error as Error).message,
+            updatedAt: new Date()
+          })
+          .where(eq(documents.id, documentId))
+          .run()
+      }
       Logger.error('KnowledgeService', 'Failed to add document from file:', error)
       throw error
     }

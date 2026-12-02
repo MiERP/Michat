@@ -4,6 +4,8 @@ export interface PublicApiConfig {
   embeddingBaseUrl?: string
   contextWindow: number
   hasApiKey: boolean
+  /** True when a separate embedding endpoint has its own credential. */
+  hasEmbeddingApiKey?: boolean
 }
 
 export interface SaveApiConfigInput {
@@ -12,6 +14,9 @@ export interface SaveApiConfigInput {
   contextWindow?: number
   apiKey?: string
   clearApiKey?: boolean
+  /** Optional credential for a distinct embedding endpoint. */
+  embeddingApiKey?: string
+  clearEmbeddingApiKey?: boolean
 }
 
 /** Result of verifying the effective embedding endpoint. */

@@ -4,6 +4,7 @@ import {
   ChatSchemas,
   ClipboardSchemas,
   KnowledgeSchemas,
+  NoteSchemas,
   SettingsSchemas
 } from '../src/main/ipc/validation'
 
@@ -85,6 +86,67 @@ describe('ipc validation schemas', () => {
     expect(() =>
       ChatSchemas.setMessageFeedback.parse({ messageId: 'x'.repeat(201), rating: 'like' })
     ).toThrow()
+  })
+
+  it('caps note and document payloads', () => {
+    expect(() =>
+      NoteSchemas.createNote.parse({
+        notebookId: 'nb',
+        title: 'title',
+        content: 'x'.repeat(5_000_001)
+      })
+    ).toThrow()
+    expect(() =>
+      KnowledgeSchemas.addDocument.parse({
+        notebookId: 'nb',
+        options: { title: 't', type: 'text', content: 'x'.repeat(5_000_001) }
+      })
+    ).toThrow()
+    expect(() =>
+      KnowledgeSchemas.addDocument.parse({
+        notebookId: 'nb',
+        options: {
+          title: 't',
+          type: 'text',
+          content: 'ok',
+          metadata: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`key${i}`, 'value']))
+        }
+      })
+    ).toThrow(/Metadata cannot exceed/i)
+    expect(() =>
+      KnowledgeSchemas.addDocument.parse({
+        notebookId: 'nb',
+        options: { title: 't', type: 'text', content: 'ok', chunkOptions: { extra: true } }
+      })
+    ).toThrow()
+    expect(() =>
+      KnowledgeSchemas.addDocument.parse({
+        notebookId: 'nb',
+        options: { title: 't', type: 'text', content: 'ok', chunkOptions: { chunkSize: 0 } }
+      })
+    ).toThrow()
+    expect(() =>
+      KnowledgeSchemas.addDocument.parse({
+        notebookId: 'nb',
+        options: {
+          title: 't',
+          type: 'text',
+          content: 'ok',
+          chunkOptions: { chunkSize: 100, chunkOverlap: 100 }
+        }
+      })
+    ).toThrow(/chunkOverlap/)
+    expect(() =>
+      KnowledgeSchemas.addDocument.parse({
+        notebookId: 'nb',
+        options: {
+          title: 't',
+          type: 'text',
+          content: 'x'.repeat(5_000_000),
+          chunkOptions: { chunkSize: 100, chunkOverlap: 0 }
+        }
+      })
+    ).toThrow(/too many chunks/)
   })
 
   it('caps clipboard payloads', () => {

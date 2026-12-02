@@ -2,6 +2,57 @@
 
 All notable changes to MiChat are documented in this file.
 
+## [2.3.0] - 2026-12-02
+
+### Added
+
+- **Separate embedding API key.** A distinct embedding server can now use its own credential.
+  It is encrypted with the OS credential store like the chat key, never returned to the renderer,
+  and never forwarded to another origin: a separate embedding endpoint only receives its own key.
+- **Signed, reproducible release pipeline.** New `release.yml` workflow signs the Windows installer
+  with Authenticode, checks the signing publisher and asar contents, requires the release commit to be
+  on `main`, and publishes the GitHub release on a `v*` tag. Local unsigned builds remain available
+  through `pnpm build:win:unsigned`.
+- **Security regression tests.** New coverage for secure-storage behavior, credential handling,
+  parser TOCTOU revalidation, session auto-switch timeouts, and shortcut management.
+
+### Security
+
+- **Credential storage fails closed.** Saving a key is refused when OS encryption is unavailable,
+  and the reversible Linux `basic_text` backend is now treated as unavailable. Legacy plaintext keys
+  are encrypted on read when possible and removed otherwise; fields are never double-encrypted.
+- **Hardened IPC boundary.** Every handler validates a single Zod object argument with size limits
+  (notes, documents, metadata keys, chunk options, highlight text) and rejects untrusted sender
+  frames.
+- **External links are DNS-checked.** A link that resolves to loopback or another private address is
+  refused before it is handed to the OS browser. This is a preflight check, not a proxy: the
+  browser still performs its own resolution and redirects.
+- **Document import isolation.** The parser utility process re-runs the full import policy (symlink,
+  extension, magic bytes, size) to close the validation/parse TOCTOU window, and keeps the existing
+  timeout and crash-restart boundaries.
+- **Release signing is enforced.** Windows releases require Authenticode signing with the expected
+  `publisherName` and never auto-install; updater errors are sanitized before they cross IPC.
+
+### Changed
+
+- Toolchain and dependency updates: Electron Builder 26.18, Vite 7.3.8, Vitest 4.1.12, pnpm 11.29,
+  and security overrides for `katex`, `undici`, `minimatch`, `brace-expansion`, and related packages.
+  CI pins the pnpm action commit and runs a production-only audit.
+- macOS entitlements drop `allow-dyld-environment-variables` and the camera/microphone usage strings
+  (those capabilities are denied at runtime).
+- Session summaries have a 60-second timeout so a stalled model cannot block automatic session
+  switching; shortcut handling de-duplicates listeners while keeping the IME composition guard.
+- Streaming and quiz fixes: late stream events no longer clear a newer request, destroyed renderers no
+  longer throw in the main process, and quizzes can only be submitted once completed.
+- The document list is paginated (`limit`/`offset`) and no longer clones full document text over IPC;
+  the body is loaded on demand through `getDocument`.
+- Vietnamese token estimates now treat diacritics separately, so automatic session switching triggers
+  at a more realistic context size.
+
+Existing renderer hardening (CSP injection, permission denial, webview/popup guards, Electron fuses,
+asar-integrity validation, managed-file containment, and web-import DNS pinning with body caps) remains
+in place and is now exercised by the release gate.
+
 ## [2.2.6] - 2026-11-29
 
 ### Fixed

@@ -6,9 +6,8 @@
  * contains plain strings, numbers and arrays produced by the loaders.
  */
 
-import { stat } from 'fs/promises'
 import { FileParserService } from '../FileParserService'
-import { MAX_IMPORT_BYTES } from './fileValidation'
+import { MAX_IMPORT_BYTES, validateImportableFile } from './fileValidation'
 import type { DocumentLoadResult, LoadOptions } from '../loaders/types'
 
 export const PARSER_WORKER_SERVICE_NAME = 'MiChat Document Parser'
@@ -59,13 +58,10 @@ export function serializeParserError(error: unknown): string {
  * unsupported document past the import policy (TOCTOU).
  */
 export async function assertWorkerParseTarget(filePath: string): Promise<void> {
-  const stats = await stat(filePath)
-  if (!stats.isFile()) {
-    throw new Error('Document parser requires a regular file')
-  }
-  if (stats.size > MAX_IMPORT_BYTES) {
-    throw new Error(`File is too large (${stats.size} bytes; maximum is ${MAX_IMPORT_BYTES} bytes)`)
-  }
+  // Re-run the full import policy inside the worker. A file can be swapped
+  // between the main-process check and this request; the worker must not trust
+  // a path merely because the main process saw it earlier.
+  await validateImportableFile(filePath, { maxBytes: MAX_IMPORT_BYTES })
 }
 
 /**

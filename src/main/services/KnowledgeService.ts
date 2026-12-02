@@ -404,8 +404,8 @@ export class KnowledgeService {
     return this.retrievalService.searchDirectEvidence(notebookId, query, limit, documentIds)
   }
 
-  getDocuments(notebookId: string): Document[] {
-    return this.documentService.getDocuments(notebookId)
+  getDocuments(notebookId: string, options: { limit?: number; offset?: number } = {}): Document[] {
+    return this.documentService.getDocuments(notebookId, options)
   }
 
   /**

@@ -13,11 +13,11 @@ for the current version.
 
 ## Semver policy
 
-| Change | Bump |
-| --- | --- |
+| Change                                                     | Bump    |
+| ---------------------------------------------------------- | ------- |
 | Breaking behavior, removed features, incompatible data/API | `major` |
-| New user-facing feature, architecture replacement | `minor` |
-| Bug fix, docs, build, dependency patch | `patch` |
+| New user-facing feature, architecture replacement          | `minor` |
+| Bug fix, docs, build, dependency patch                     | `patch` |
 
 The API-only release replaced the bundled model runtime and model management
 with one external OpenAI-compatible API, so it is `2.0.0`.
@@ -45,8 +45,18 @@ Review and expand the generated changelog entry before committing.
 4. Run `pnpm release:check` (typecheck, lint, tests, coverage, security, CJK,
    encoding, migrations, packaging).
 5. Run `pnpm release:build`; verify `dist/michat-<version>-setup.exe`.
-6. Commit and merge to `main`, then tag `v<version>` and publish the GitHub
-   release with the installer and `latest.yml`.
+   This command **requires Authenticode signing credentials** (`CSC_LINK` and
+   `CSC_KEY_PASSWORD`) and fails closed when signing is unavailable. For a
+   local, unsigned test build use `pnpm build:win:unsigned`.
+6. Run `pnpm check:signature` and confirm both the installer and `MiChat.exe`
+   report `Valid`; commit and merge to `main`, then tag `v<version>`.
+7. Publish through the `Release` workflow (`.github/workflows/release.yml`) or
+   upload the signed installer, blockmap and `latest.yml` to the GitHub release.
+   The workflow runs version/typecheck/lint/unit/RAG/security/encoding/CJK/
+   migration checks, builds with signing, verifies Authenticode and asar
+   contents, then publishes the release. It intentionally omits the duplicate
+   `check:package` build and coverage run from the heavier local `release:check`
+   command.
 
 The GitHub release repository is `MiERP/Michat` (see `electron-builder.yml` and
 `dev-app-update.yml`). Published releases must match that repository so the

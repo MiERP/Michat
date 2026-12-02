@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from 'crypto'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import { executeCheckpoint, getDatabase, getSqlite, vacuumDatabase } from '../../db'
 import {
   chunks,
@@ -52,14 +52,24 @@ export interface KnowledgeDocumentServiceDeps {
 export class KnowledgeDocumentService {
   constructor(private readonly deps: KnowledgeDocumentServiceDeps) {}
 
-  getDocuments(notebookId: string): Document[] {
+  getDocuments(notebookId: string, options: { limit?: number; offset?: number } = {}): Document[] {
     const db = getDatabase()
+    const limit = Math.min(Math.max(Math.trunc(options.limit ?? 500), 1), 500)
+    const offset = Math.max(Math.trunc(options.offset ?? 0), 0)
     return db
-      .select()
+      .select({
+        ...getTableColumns(documents),
+        // The list view never renders the full text. Selecting NULL keeps a
+        // large notebook from cloning up to 500 full documents over IPC in one
+        // structured-clone payload; callers that need the body use
+        // getDocument(id) instead.
+        content: sql<string | null>`NULL`.as('content')
+      })
       .from(documents)
       .where(eq(documents.notebookId, notebookId))
       .orderBy(desc(documents.updatedAt))
-      .limit(50)
+      .limit(limit)
+      .offset(offset)
       .all()
   }
 

@@ -696,8 +696,14 @@ export class QuizService {
     if (!quiz) {
       throw new Error('Quiz bank not found')
     }
+    if (quiz.status !== 'completed') {
+      throw new Error('Quiz is still generating and cannot be submitted')
+    }
 
     const questions = quiz.questionsData
+    if (questions.length === 0) {
+      throw new Error('Quiz has no questions to submit')
+    }
 
     // Calculate the score
     let correctCount = 0
@@ -798,7 +804,11 @@ export class QuizService {
     const chunkIds = chunkMapping?.[questionId] || []
     if (chunkIds.length === 0) return []
 
-    const chunkRows = db.select().from(chunks).where(inArray(chunks.id, chunkIds)).all()
+    const chunkRows = db
+      .select()
+      .from(chunks)
+      .where(and(eq(chunks.notebookId, quiz.notebookId), inArray(chunks.id, chunkIds)))
+      .all()
     const docIds = [...new Set(chunkRows.map((c) => c.documentId))]
     const docRows = db.select().from(documents).where(inArray(documents.id, docIds)).all()
     const docMap = new Map(docRows.map((d) => [d.id, d.title]))

@@ -180,6 +180,32 @@ describe('KnowledgeService RAG regression', () => {
     expect(embeddingRows).toHaveLength(docChunks.length)
   })
 
+  it('paginates document listings instead of always truncating at 50', async () => {
+    const { service, notebookId } = context!
+
+    const addedIds: string[] = []
+    for (let i = 0; i < 3; i++) {
+      addedIds.push(
+        await service.addDocument(notebookId, {
+          title: `Document ${i}`,
+          type: 'text',
+          content: `Local-first pagination document ${i}.`
+        })
+      )
+    }
+
+    const firstPage = service.getDocuments(notebookId, { limit: 2, offset: 0 })
+    const secondPage = service.getDocuments(notebookId, { limit: 2, offset: 2 })
+    expect(firstPage).toHaveLength(2)
+    expect(secondPage).toHaveLength(1)
+    expect(new Set([...firstPage, ...secondPage].map((doc) => doc.id)).size).toBe(3)
+
+    // The list projection must not clone the full body over IPC; the body is
+    // loaded on demand through getDocument.
+    expect(firstPage.every((doc) => doc.content === null)).toBe(true)
+    expect(service.getDocument(addedIds[0])?.content).toContain('pagination document')
+  })
+
   it('rejects embedding models that are not 1024-dimensional before writing chunks', async () => {
     const { service, notebookId, providerManager } = context!
     providerManager.embeddingDimensions = 512

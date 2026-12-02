@@ -57,6 +57,20 @@ describe('sanitizeQuizQuestions', () => {
     expect(question.hints).toHaveLength(2)
   })
 
+  it('makes duplicate model ids unique', () => {
+    const questions = sanitizeQuizQuestions(
+      {
+        questions: [
+          { id: 'q1', questionText: 'A?', options: ['a', 'b', 'c', 'd'], correctAnswer: 0 },
+          { id: 'q1', questionText: 'B?', options: ['a', 'b', 'c', 'd'], correctAnswer: 1 }
+        ]
+      },
+      5
+    )
+
+    expect(questions.map((question) => question.id)).toEqual(['q1', 'q1_2'])
+  })
+
   it('slices extra questions and skips malformed options', () => {
     const questions = sanitizeQuizQuestions(
       {

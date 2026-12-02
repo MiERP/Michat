@@ -4,8 +4,12 @@ import {
   isPathInsideDirectory,
   assertLoopbackHttpUrl,
   assertSafePublicHttpUrl,
-  isAllowedExternalOpenUrl
+  isAllowedExternalOpenUrl,
+  type HostLookup
 } from '../src/main/security/guards'
+
+const publicLookup: HostLookup = async () => [{ address: '93.184.216.34', family: 4 }]
+const loopbackLookup: HostLookup = async () => [{ address: '127.0.0.1', family: 4 }]
 
 describe('guards', () => {
   describe('assertLoopbackHttpUrl', () => {
@@ -29,20 +33,26 @@ describe('guards', () => {
   })
 
   describe('isAllowedExternalOpenUrl', () => {
-    it('allows public URLs', () => {
-      expect(isAllowedExternalOpenUrl('http://example.com')).toBe(true)
+    it('allows public URLs after DNS resolution', async () => {
+      await expect(isAllowedExternalOpenUrl('http://example.com', publicLookup)).resolves.toBe(true)
     })
 
-    it('blocks localhost', () => {
-      expect(isAllowedExternalOpenUrl('http://localhost')).toBe(false)
+    it('blocks a public-looking hostname that resolves to loopback', async () => {
+      await expect(
+        isAllowedExternalOpenUrl('http://127.0.0.1.nip.io', loopbackLookup)
+      ).resolves.toBe(false)
     })
 
-    it('blocks private IPs', () => {
-      expect(isAllowedExternalOpenUrl('http://192.168.1.1')).toBe(false)
+    it('blocks localhost', async () => {
+      await expect(isAllowedExternalOpenUrl('http://localhost')).resolves.toBe(false)
     })
 
-    it('blocks invalid URLs', () => {
-      expect(isAllowedExternalOpenUrl('not-a-url')).toBe(false)
+    it('blocks private IPs', async () => {
+      await expect(isAllowedExternalOpenUrl('http://192.168.1.1')).resolves.toBe(false)
+    })
+
+    it('blocks invalid URLs', async () => {
+      await expect(isAllowedExternalOpenUrl('not-a-url')).resolves.toBe(false)
     })
   })
 

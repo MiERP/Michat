@@ -90,6 +90,7 @@ export function sanitizeQuizQuestions(payload: unknown, maxCount: number): Sanit
   const container = payload as { questions?: unknown } | null
   const rawQuestions = Array.isArray(container?.questions) ? container.questions : []
   const result: SanitizedQuizQuestion[] = []
+  const usedIds = new Set<string>()
 
   for (const raw of rawQuestions) {
     if (!raw || typeof raw !== 'object') continue
@@ -135,8 +136,21 @@ export function sanitizeQuizQuestions(payload: unknown, maxCount: number): Sanit
             .filter(Boolean)
         : []
 
+    // Model output often repeats ids; a duplicate would overwrite the chunk
+    // mapping and make two questions share one answer.
+    const baseId =
+      String(item.id ?? `q_${result.length + 1}`)
+        .trim()
+        .slice(0, 100) || `q_${result.length + 1}`
+    let id = baseId
+    let suffix = 2
+    while (usedIds.has(id)) {
+      id = `${baseId.slice(0, 90)}_${suffix++}`
+    }
+    usedIds.add(id)
+
     result.push({
-      id: String(item.id ?? `q_${result.length + 1}`).slice(0, 100),
+      id,
       questionText,
       options,
       correctAnswer,

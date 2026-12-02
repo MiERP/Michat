@@ -1,20 +1,31 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiConfigManager } from '../src/main/ai/apiConfigManager'
+
+const secureState = vi.hoisted(() => ({ available: true }))
 
 vi.mock('../src/main/config/secureStorage', () => ({
   encryptObjectFields: (config: Record<string, unknown>) => {
-    const apiKey = config.apiKey
-    return apiKey
-      ? { ...config, apiKey: `enc:${String(apiKey)}`, __encrypted_apiKey: true }
-      : { ...config }
+    const next = { ...config }
+    for (const field of ['apiKey', 'embeddingApiKey']) {
+      const value = next[field]
+      if (typeof value === 'string' && value) {
+        next[field] = `enc:${value}`
+        next[`__encrypted_${field}`] = true
+      }
+    }
+    return next
   },
   decryptObjectFields: (config: Record<string, unknown>) => {
-    const apiKey = config.apiKey
-    return typeof apiKey === 'string' && apiKey.startsWith('enc:')
-      ? { ...config, apiKey: apiKey.slice(4) }
-      : { ...config }
+    const next = { ...config }
+    for (const field of ['apiKey', 'embeddingApiKey']) {
+      const value = next[field]
+      if (typeof value === 'string' && value.startsWith('enc:')) {
+        next[field] = value.slice(4)
+      }
+    }
+    return next
   },
-  isEncryptionAvailable: () => true
+  isEncryptionAvailable: () => secureState.available
 }))
 
 function createManager(): { manager: ApiConfigManager; data: Record<string, unknown> } {
@@ -29,6 +40,22 @@ function createManager(): { manager: ApiConfigManager; data: Record<string, unkn
 }
 
 describe('ApiConfigManager secret handling', () => {
+  afterEach(() => {
+    secureState.available = true
+  })
+
+  it('refuses to persist a plaintext key when OS encryption is unavailable', async () => {
+    const { manager } = createManager()
+    secureState.available = false
+
+    await expect(
+      manager.saveConfig({
+        baseUrl: 'http://127.0.0.1:1234/v1',
+        apiKey: 'sk-secret'
+      })
+    ).rejects.toThrow(/refusing to store API keys in plain text/i)
+  })
+
   it('never exposes the decrypted API key through the public view', async () => {
     const { manager } = createManager()
 
@@ -43,6 +70,74 @@ describe('ApiConfigManager secret handling', () => {
 
     const internal = await manager.getConfig()
     expect(internal.apiKey).toBe('sk-test-secret')
+  })
+
+  it('stores a separate embedding key without exposing it publicly', async () => {
+    const { manager, data } = createManager()
+
+    await manager.saveConfig({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      embeddingBaseUrl: 'http://127.0.0.1:4321/v1',
+      apiKey: 'sk-chat-secret',
+      embeddingApiKey: 'sk-embed-secret'
+    })
+
+    const publicConfig = await manager.getPublicConfig()
+    expect(publicConfig.hasApiKey).toBe(true)
+    expect(publicConfig.hasEmbeddingApiKey).toBe(true)
+    expect(JSON.stringify(publicConfig)).not.toContain('sk-chat-secret')
+    expect(JSON.stringify(publicConfig)).not.toContain('sk-embed-secret')
+
+    const internal = await manager.getConfig()
+    expect(internal.apiKey).toBe('sk-chat-secret')
+    expect(internal.embeddingApiKey).toBe('sk-embed-secret')
+    expect((data.api as Record<string, unknown>).embeddingApiKey).toBe('enc:sk-embed-secret')
+  })
+
+  it('clears only the embedding key when explicitly requested', async () => {
+    const { manager } = createManager()
+    await manager.saveConfig({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      embeddingBaseUrl: 'http://127.0.0.1:4321/v1',
+      apiKey: 'sk-chat-secret',
+      embeddingApiKey: 'sk-embed-secret'
+    })
+
+    await manager.saveConfig({ clearEmbeddingApiKey: true })
+
+    const internal = await manager.getConfig()
+    expect(internal.apiKey).toBe('sk-chat-secret')
+    expect(internal.embeddingApiKey).toBeUndefined()
+  })
+
+  it('encrypts a legacy plaintext key in place when it is read', async () => {
+    const { manager, data } = createManager()
+    data.api = {
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      apiKey: 'legacy-plaintext-key',
+      contextWindow: 8192
+    }
+
+    const internal = await manager.getConfig()
+
+    expect(internal.apiKey).toBe('legacy-plaintext-key')
+    expect((data.api as Record<string, unknown>).apiKey).toBe('enc:legacy-plaintext-key')
+    expect((data.api as Record<string, unknown>).__encrypted_apiKey).toBe(true)
+  })
+
+  it('removes a legacy plaintext key when encryption is unavailable', async () => {
+    const { manager, data } = createManager()
+    data.api = {
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      apiKey: 'legacy-plaintext-key',
+      contextWindow: 8192
+    }
+    secureState.available = false
+
+    const internal = await manager.getConfig()
+
+    expect(internal.apiKey).toBeUndefined()
+    expect((data.api as Record<string, unknown>).apiKey).toBeUndefined()
   })
 
   it('keeps the existing key when the renderer saves without a new key', async () => {

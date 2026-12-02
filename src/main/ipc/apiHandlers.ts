@@ -36,7 +36,9 @@ export function registerApiHandlers(
       baseUrl: args.baseUrl,
       embeddingBaseUrl: args.embeddingBaseUrl,
       apiKey: args.apiKey,
-      clearApiKey: args.clearApiKey
+      clearApiKey: args.clearApiKey,
+      embeddingApiKey: args.embeddingApiKey,
+      clearEmbeddingApiKey: args.clearEmbeddingApiKey
     })
   })
 
