@@ -28,10 +28,22 @@ reachability argument before release.
 
 ## Dev-only advisories (reviewed 2026-12-02)
 
-`pnpm audit --audit-level=high` including devDependencies reports **0 critical
-and 0 high** advisories after the December 2026 toolchain update. The remaining
-moderate/low entries are build-time only (`esbuild` dev server, `vitest` mock,
-`minimatch`/`glob` path handling, `@humanfs/node`, `@babel/core` source maps)
-and are not part of the packaged runtime. They are tracked for the next
-toolchain bump; `pnpm security:audit` (production only) remains the release
-gate and is clean.
+`pnpm security:audit` (production only) remains the release gate and is clean.
+
+`tar` is pinned to the 7.5.x line (`^7.5.7`, resolving to 7.5.24) even though
+`pnpm audit --audit-level=high` reports high advisories for `<8.0.0`. The tar 8
+major removed the `tar.extract(stream)` shorthand that `node-gyp@12` (used by
+`@electron/rebuild`) and `app-builder-lib@26` still call, so forcing 8.0.4 made
+`pnpm install` fail with `TypeError: extract needs input or file` during
+`electron-rebuild` (reproduced on a fresh Electron-headers download). Both
+consumers declare `^7.5.x`.
+
+This is a build-time-only exposure: `tar` unpacks official Node/Electron
+headers fetched over HTTPS during `electron-rebuild`, and is not part of
+`app.asar`, the packaged runtime, or any user-supplied archive. Revisit when
+`node-gyp`/`app-builder-lib` declare a tar 8-compatible range; then remove the
+7.x pin and re-run `pnpm audit --audit-level=high`. Review by 2027-02-01.
+
+The remaining moderate/low entries are build-time only (`esbuild` dev server,
+`vitest` mock, `minimatch`/`glob` path handling, `@humanfs/node`,
+`@babel/core` source maps) and are not part of the packaged runtime.

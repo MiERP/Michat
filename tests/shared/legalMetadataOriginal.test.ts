@@ -16,6 +16,16 @@ describe('isOriginalLegalDocument', () => {
     expect(isOriginalLegalDocument(content)).toBe(true)
   })
 
+  it('recognises the Party header with a "Luật số" document number', () => {
+    const content = [
+      'ĐẢNG CỘNG SẢN VIỆT NAM',
+      'Luật số: 45/2019/QH14',
+      'Điều 1. Phạm vi điều chỉnh.'
+    ].join('\n')
+
+    expect(isOriginalLegalDocument(content)).toBe(true)
+  })
+
   it('returns false for ordinary prose without a legal header', () => {
     expect(isOriginalLegalDocument('Hôm nay trời đẹp, tôi đi dạo trong công viên.')).toBe(false)
   })

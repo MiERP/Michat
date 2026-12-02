@@ -72,7 +72,9 @@ overrides:
   zod: ^4.6.7
   # Security floors for build/CI tooling (see pnpm audit).
   cross-spawn: ^7.1.2
-  tar: ^8.0.4
+  # Keep tar on the 7.5.x line: node-gyp 12 and app-builder-lib 26 both declare
+  # ^7.5.x and break on the tar 8 major (electron-rebuild crashes on CI).
+  tar: ^7.5.7
   flatted: ^3.5.1
   form-data: ^4.0.6
   browserslist: ^4.29.6
