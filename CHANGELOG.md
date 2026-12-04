@@ -2,6 +2,12 @@
 
 All notable changes to MiChat are documented in this file.
 
+## [2.4.0] - 2026-12-04
+
+### Changed
+
+- Read assistant answers aloud with a local OpenAI-compatible TTS server (settings, auto-read toggle, per-message playback).
+
 ## [2.3.0] - 2026-12-02
 
 ### Added
