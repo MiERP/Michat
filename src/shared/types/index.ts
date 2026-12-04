@@ -16,6 +16,9 @@ export * from './result'
 // Export quiz types
 export * from './quiz'
 
+// Export text-to-speech types
+export * from './tts'
+
 /**
  * Notebook interface
  * Compatible with types inferred from the Drizzle schema
@@ -64,6 +67,14 @@ export interface AppSettings {
   ragMetadataAwareEnabled?: boolean
   /** Chỉ bật log trace truy hồi chi tiết để chẩn đoán. */
   ragRetrievalDebugEnabled?: boolean
+  /** Tự động đọc câu trả lời của trợ lý bằng TTS. */
+  ttsAutoRead?: boolean
+  /** Endpoint TTS tương thích OpenAI (loopback). */
+  ttsBaseUrl?: string
+  /** Giọng đọc do server cung cấp; rỗng = giọng mặc định. */
+  ttsVoice?: string
+  /** Tốc độ đọc (0.5 - 2.0). */
+  ttsSpeed?: number
   prompts?: {
     quiz?: {
       'vi-VN'?: string // Quiz generation prompt (Vietnamese)

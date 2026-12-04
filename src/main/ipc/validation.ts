@@ -39,6 +39,10 @@ const appSettingsUpdateSchema = z
     ragDocTopK: z.number().int().min(1).max(50).optional(),
     ragMetadataAwareEnabled: z.boolean().optional(),
     ragRetrievalDebugEnabled: z.boolean().optional(),
+    ttsAutoRead: z.boolean().optional(),
+    ttsBaseUrl: z.string().max(2048).optional(),
+    ttsVoice: z.string().max(200).optional(),
+    ttsSpeed: z.number().min(0.5).max(2).optional(),
     prompts: promptsSchema.optional()
   })
   .strict()
@@ -59,6 +63,10 @@ const settingValueSchemas = {
   ragDocTopK: appSettingsUpdateSchema.shape.ragDocTopK.unwrap(),
   ragMetadataAwareEnabled: appSettingsUpdateSchema.shape.ragMetadataAwareEnabled.unwrap(),
   ragRetrievalDebugEnabled: appSettingsUpdateSchema.shape.ragRetrievalDebugEnabled.unwrap(),
+  ttsAutoRead: appSettingsUpdateSchema.shape.ttsAutoRead.unwrap(),
+  ttsBaseUrl: appSettingsUpdateSchema.shape.ttsBaseUrl.unwrap(),
+  ttsVoice: appSettingsUpdateSchema.shape.ttsVoice.unwrap(),
+  ttsSpeed: appSettingsUpdateSchema.shape.ttsSpeed.unwrap(),
   prompts: appSettingsUpdateSchema.shape.prompts.unwrap()
 }
 
@@ -86,6 +94,25 @@ const apiConfigInputSchema = z
 export const ApiSchemas = {
   saveConfig: apiConfigInputSchema,
   testConnection: apiConfigInputSchema
+}
+
+/**
+ * Text-to-speech schemas. The renderer never supplies an endpoint at
+ * synthesis time: the main process reads the loopback URL from settings.
+ */
+export const TtsSchemas = {
+  synthesize: z
+    .object({
+      text: z.string().min(1).max(6000)
+    })
+    .strict(),
+  test: z
+    .object({
+      baseUrl: z.string().max(2048).optional(),
+      voice: z.string().max(200).optional(),
+      speed: z.number().min(0.5).max(2).optional()
+    })
+    .strict()
 }
 
 /**

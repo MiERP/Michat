@@ -105,5 +105,8 @@
   "openUrl": "Open URL",
   "cannotPreview": "Cannot preview this file type",
   "folderImportResult": "Indexed {{indexed}}/{{total}} files, failed {{failed}} files",
-  "apiNotConfigured": "API not configured. Open Settings > API to connect your local API."
+  "apiNotConfigured": "API not configured. Open Settings > API to connect your local API.",
+  "ttsEnable": "Enable auto-read",
+  "ttsDisable": "Disable auto-read",
+  "ttsNotConfigured": "Speech is not configured. Open Settings > Read answers aloud."
 }

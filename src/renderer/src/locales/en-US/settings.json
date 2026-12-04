@@ -154,5 +154,21 @@
   "connectionEmbeddingFailed": "Embeddings are not available.",
   "updates": "Updates",
   "readyToInstall": "Update ready to install",
-  "confirmInstall": "Install the downloaded update now? MiChat will restart."
+  "confirmInstall": "Install the downloaded update now? MiChat will restart.",
+  "ttsSettings": "Read answers aloud",
+  "ttsSettingsDesc": "Configure a local voice so MiChat can read answers aloud",
+  "ttsAutoRead": "Automatically read answers",
+  "ttsAutoReadDesc": "Read every new assistant answer aloud. Turn it off quickly with the speaker button next to the chat box.",
+  "ttsBaseUrl": "TTS API base URL",
+  "ttsBaseUrlDesc": "Loopback OpenAI-compatible URL ending in /v1 (for example http://127.0.0.1:8082/v1)",
+  "ttsTest": "Test voice",
+  "ttsTesting": "Testing...",
+  "ttsTestOk": "Synthesized {{bytes}} bytes of audio ({{contentType}}).",
+  "ttsTestFailed": "Could not reach the speech server",
+  "ttsTestHint": "Run Test voice to load the voice list and configure speed.",
+  "ttsVoice": "Voice",
+  "ttsVoiceDesc": "Choose a voice advertised by the TTS server.",
+  "ttsVoiceDefault": "Server default voice",
+  "ttsSpeed": "Reading speed",
+  "ttsSpeedDesc": "1.00× is normal speed; lower reads slower and higher reads faster."
 }

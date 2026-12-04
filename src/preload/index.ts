@@ -15,6 +15,7 @@ import type { PublicApiConfig, SaveApiConfigInput, ApiTestResult } from '../shar
 import type { UpdateState } from '../shared/types/update'
 import type { StreamChunk } from '../shared/types/chat'
 import type { AddDocumentOptions, IndexProgress, SearchOptions } from '../shared/types/knowledge'
+import type { TtsSynthesizeResult, TtsTestInput, TtsTestResult } from '../shared/types/tts'
 
 /** Payload emitted by the main process after an incremental auto-sync run. */
 interface AutoSyncEvent {
@@ -143,6 +144,14 @@ const api = {
   // Clipboard (main-process clipboard works when navigator.clipboard is gated)
   copyToClipboard: (text: string): Promise<{ success: boolean }> =>
     invokeWithTimeout('clipboard:write-text', 5000, { text }),
+
+  // Local text-to-speech (OpenAI-compatible, loopback only)
+  tts: {
+    synthesize: (text: string): Promise<TtsSynthesizeResult> =>
+      invokeWithTimeout('tts:synthesize', 100_000, { text }),
+    test: (config?: TtsTestInput): Promise<TtsTestResult> =>
+      invokeWithTimeout('tts:test', 90_000, config ?? {})
+  },
 
   // Emitted as soon as the assistant placeholder row exists.
   onMessageCreated: (callback: (data: ChatMessageCreatedEvent) => void) => {

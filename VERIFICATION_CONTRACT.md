@@ -1,203 +1,126 @@
-# VERIFICATION CONTRACT — MiChat embedding readiness
+# VERIFICATION CONTRACT — MiChat local text-to-speech
 
-Every UI criterion is verified by the independent `desktop-verifier` using
+Every UI criterion is verified by the independent `desktop-verifier` with
 Playwright Electron CDP against the app built from this tree. No OS mouse,
 keyboard, or screen capture is used. Each scenario gets a fresh temp
-`--user-data-dir` and `MICHAT_E2E_OFFSCREEN=1` **unless the AC explicitly says it
-reuses the previous scenario's profile**.
-
-Real services present on the verification machine:
-
-- `http://127.0.0.1:8080/v1` — chat `llama-server` (no `--embeddings`, alias
-  `qwen3.5-4b`): `/v1/embeddings` returns HTTP 501.
-- `http://127.0.0.1:8081/v1` — `bge-m3` embedding `llama-server` (alias
-  `qwen3-embedding-0.6b`): `/v1/embeddings` returns 1024 dimensions.
+`--user-data-dir` and `MICHAT_E2E_OFFSCREEN=1` unless an AC says it reuses the
+previous profile.
 
 **Run directory:** `.opencode/evidence/<run-id>/`
 
+## Test service
+
+A loopback OpenAI-compatible TTS stub is available at
+`http://127.0.0.1:8082/v1` (`.scratch/tts-stub.cjs`):
+
+- `POST /v1/audio/speech` returns a valid WAV (`audio/wav`).
+- `GET /v1/audio/voices` returns four preset voices.
+- `GET /health` returns `{"status":"ok"}`; `GET /v1/models` returns one model.
+
+MiChat must never call any host other than the loopback endpoint.
+
 ## Global checks
 
-| Check      | Command                                     | Pass condition                   |
-| ---------- | ------------------------------------------- | -------------------------------- |
-| Unit tests | `pnpm test`                                 | exit 0, no skipped target specs  |
-| Lint       | `pnpm lint`                                 | exit 0, zero warnings            |
-| Typecheck  | `pnpm typecheck`                            | exit 0                           |
-| Build      | `pnpm build`                                | exit 0                           |
-| E2E        | `pnpm test:e2e` (or documented equivalent)  | exit 0, no console errors        |
+| Check      | Command                          | Pass condition |
+| ---------- | -------------------------------- | -------------- |
+| Unit tests | `npm test`                       | exit 0         |
+| Lint       | `npm run lint`                   | exit 0, 0 warnings |
+| Typecheck  | `npm run typecheck`              | exit 0         |
+| Build      | `npm run build`                  | exit 0         |
+| Encoding   | `npm run check:encoding`         | exit 0         |
 
 ---
 
-## AC-01 — Chat-only endpoint fails the embedding half with actionable guidance
+## AC-01 — TTS settings section and defaults
 
-**Given:** Fresh temp profile. Settings → API chat base URL is
-`http://127.0.0.1:8080/v1`, embedding URL **blank**. `:8080` runs without
-`--embeddings`.
+**Given:** Fresh temp profile, TTS stub running.
 
-**User action:** Open Settings → API, click **Test Connection** (nothing saved).
+**User action:** Open Settings and select **Đọc câu trả lời**.
 
-**Expected UI & deterministic reaction:** Failure card. Chat row shows the chat
-endpoint was reached. Embedding row shows the localized
-`connectionEmbeddingFailed` label followed by a message containing all of:
-`cannot create embeddings`, `--embeddings`, and `Embedding API base URL`.
-`window.api.api.testConnection({ baseUrl: 'http://127.0.0.1:8080/v1',
-embeddingBaseUrl: '' })` resolves with `ok: false`, `embedding.ok: false`,
-`embedding.endpoint === 'http://127.0.0.1:8080/v1'`, and a non-empty
-`embedding.message`; no HTML tags, newlines, `Headers:`, or `set-cookie` text in
-the DOM. No renderer `console.error`/`pageerror`.
+**Expected UI & deterministic reaction:** The section shows a speaker icon,
+the auto-read switch (off by default), and a TTS base URL input whose value is
+`http://127.0.0.1:8082/v1`. Voice and speed controls are not shown before a
+successful test or a saved voice. No renderer error.
 
-**Screenshot:** `ac-01-chat-only-embedding-fail.png` (captured after the test
-result renders, before any Save).
-
-**Isolated method:** Playwright Electron CDP; real `:8080`; offscreen.
+**Screenshot:** `ac-01-tts-settings-default.png`.
 
 ---
 
-## AC-02 — Separate embedding endpoint passes both halves
+## AC-02 — Test voice reveals voice list and speed
 
-**Given:** Reuse the AC-01 profile. In Settings → API set embedding URL to
-`http://127.0.0.1:8081/v1` (still unsaved).
+**Given:** AC-01 profile, stub running.
 
-**User action:** Click **Test Connection**, then **Save API settings**.
+**User action:** Click **Kiểm tra giọng đọc**.
 
-**Expected UI & deterministic reaction:** Immediately after Test, both rows are
-healthy; embedding row shows `qwen3-embedding-0.6b`, `1024`, and
-`http://127.0.0.1:8081/v1`; success header appears. The in-page call
-`window.api.api.testConnection({ baseUrl: 'http://127.0.0.1:8080/v1',
-embeddingBaseUrl: 'http://127.0.0.1:8081/v1' })` returns `ok: true`,
-`embedding.ok: true`, `embedding.dimensions: 1024`,
-`embedding.model === 'qwen3-embedding-0.6b'`. After Save,
-`window.api.api.getConfig().embeddingBaseUrl === 'http://127.0.0.1:8081/v1'` and
-the saved card still reads saved. No console errors.
+**Expected UI & deterministic reaction:** Success card contains
+`Đã tạo` and `byte âm thanh`; the voice select lists the server default plus
+four stub voices; the speed slider is visible and editable (0.5–2.0). No
+console/page error. Calling the same test from the page resolves with
+`ok: true`, `voices.length === 4`, and an audio content type.
 
-**Screenshot:** `ac-02-both-endpoints-ok.png` (after Save).
-
-**Isolated method:** Playwright Electron CDP; real `:8080` + `:8081`; offscreen.
+**Screenshot:** `ac-02-tts-test-voices.png`.
 
 ---
 
-## AC-03 — Adding a source is gated on real embedding readiness
+## AC-03 — Composer toggle, settings persistence, onboarding preserved
 
-**Given:** Fresh temp profile configured chat-only (`:8080`, embedding URL blank,
-saved) and `:8080` cannot embed. A notebook is open.
+**Given:** AC-02 profile with a saved TTS config.
 
-**User action:** Open the source panel and inspect the **Add source** (`+`)
-control. Then open Settings → API, set embedding URL to
-`http://127.0.0.1:8081/v1`, Save, close Settings, and inspect the control again.
+**User action:** Open a notebook. Click the speaker toggle next to the chat
+composer. Reopen Settings → **Đọc câu trả lời**; change speed to `1.35`, Save,
+close and reopen Settings.
 
-**Expected UI & deterministic reaction:** Before the fix the `+` button is
-`disabled` and its `title` contains `Embedding API is not ready`. After Save the
-config-change event triggers a re-probe and the `+` button is `enabled` with
-title `Add source`. `window.api.knowledge.probeEmbeddingDimensions()` returns
-`{ success: false, error: <message containing "cannot create embeddings"> }`
-before, and `{ success: true, dimensions: 1024 }` after. The disabled path
-completes within 15 s (readiness failure cache) and creates no document.
+**Expected UI & deterministic reaction:** The composer toggle changes
+`aria-pressed` from `false` to `true` (icon changes to the unmuted speaker) and
+`ttsAutoRead` is persisted. On the first reopen the Settings switch is already
+ON (no stale snapshot). After Save and reopen the switch is ON and speed reads
+`1.35`. `hasCompletedOnboarding` stays `true`; closing Settings keeps the app on
+the notebook view and a restart does not return to onboarding.
 
-**Screenshots:** `ac-03-add-source-disabled.png`, `ac-03-add-source-enabled.png`.
-
-**Isolated method:** Playwright Electron CDP; real servers; offscreen.
+**Screenshots:** `ac-03-settings-auto-read-on.png`,
+`ac-03-reopen-speed-persisted.png`, `onboarding-not-reset-after-save.png`.
 
 ---
 
-## AC-04 — Real document import embeds end-to-end
+## AC-04 — Per-message read/stop and mute stops audio
 
-**Given:** Reuse the AC-03 profile after Save (chat `:8080`, embedding `:8081`,
-both healthy). A notebook is open.
+**Given:** A profile containing one persisted assistant answer (seeding the
+SQLite DB is allowed) and the TTS stub running.
 
-**User action:** Add a short text source through the source panel ("Add text",
-paste a two-sentence Vietnamese text, confirm).
+**User action:** Hover the assistant answer and click **Đọc to câu trả lời**;
+click again. Then enable the composer toggle, start playback, and click the
+composer toggle to mute.
 
-**Expected UI & deterministic reaction:** The document reaches a ready/complete
-state with no error banner. The source-panel knowledge stats show
-`documentCount === 1` and `embeddingCount > 0`. A read-only SQLite query against
-the temp profile's `michat.db` (`<temp-user-data-dir>/michat.db`) confirms one
-`documents` row with `status = 'ready'` (or the app's completed status) and at
-least one `embeddings` row; the query and its output are recorded in
-`report.md`. No `console.error`/`pageerror`.
+**Expected UI & deterministic reaction:** The message button switches to
+**Dừng đọc** while audio plays and back to **Đọc to câu trả lời** after it ends
+or stops. Playback uses a blob WAV from the stub (no external request). Muting
+from the composer immediately stops playback and sets the toggle to
+`aria-pressed=false`. No console/page error.
 
-**Screenshot:** `ac-04-import-embedded.png` (document list + stats visible).
-
-**Isolated method:** Playwright Electron CDP; real `:8080` + `:8081`; offscreen;
-read-only DB inspection.
+**Screenshot:** `ac-04-speak-stop-state.png`.
 
 ---
 
-## AC-05 — Shared gateway and multi-model guard still behave
+## AC-05 — Runtime hygiene and suites
 
-**Given:** Two local fake OpenAI-compatible servers on random loopback ports:
+**Given:** The final tree, stub running.
 
-- **Shared gateway:** advertises exactly one model id `text-embedding-bge-m3`
-  (embedding-like), serves chat completions, and `POST /embeddings` returns a
-  1024-element vector.
-- **Multi-model gateway:** advertises `chat-a` and `chat-b` (no embedding-like
-  id), serves chat, and returns HTTP 400 for `/embeddings`.
+**User action:** Run the global checks; launch the app offscreen and exercise
+AC-01..AC-04.
 
-**User action:** For each server, start a fresh profile, set the chat base URL to
-that server, leave embedding URL blank, click **Test Connection**.
+**Expected result:** All global commands exit 0. The renderer produces zero
+`console.error`, zero `pageerror`, zero CSP violations and no unhandled
+rejection during the run. The main process does not log transcript text. The
+TTS `POST` targets only `http://127.0.0.1:8082/v1/audio/speech`.
 
-**Expected UI & deterministic reaction:** Shared gateway: both rows healthy,
-`ok: true`, `embedding.dimensions: 1024`. Multi-model gateway: chat row healthy,
-embedding row failed with a message containing
-`No embedding model is advertised` and `Embedding API base URL`; overall
-`ok: false`; `/embeddings` was never called (the fixture records zero POSTs).
-No console errors.
-
-**Screenshots:** `ac-05-shared-gateway-ok.png`, `ac-05-no-embedding-model.png`.
-
-**Isolated method:** Playwright Electron CDP; local fixture servers; offscreen.
-
----
-
-## AC-06 — Runtime fast-fail, probe cost, and suite are green
-
-**Given:** `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm test:e2e` on the final
-tree, plus a main-process integration test with a local server that returns 501
-for `/embeddings`.
-
-**User action:** Run the commands; run the main-process test; then launch the app
-with both real endpoints saved and open Settings → API.
-
-**Expected UI & deterministic reaction:** Every command exits 0. The 501 case
-records **exactly one** `/embeddings` request (no retry loop) and its thrown
-message contains `cannot create embeddings` and `Embedding API base URL`.
-`EmbeddingService.assertReady()` throws the readiness message (not "not
-configured"). `probeDimensions()` returns readiness dimensions without issuing a
-second `/embeddings` request. Locale parity passes. The final screen shows both
-rows healthy for `:8080` + `:8081`. No leftover app process for the temp
-`--user-data-dir`.
-
-**Screenshot:** `ac-06-settings-api-healthy.png` (Settings → API, both healthy).
-
-**Isolated method:** suites + offscreen Playwright; process list filtered by temp
-`--user-data-dir`.
-
----
-
-## AC-07 — Reporter's installed configuration is repaired
-
-**Given:** The installed MiChat profile at `%APPDATA%\michat`. The installed app may
-still be running; `conf`/electron-store reads the JSON from disk on each access and
-`saveConfig` merges the existing `api` object, so the edit must survive without a
-restart and without being clobbered.
-
-**User action:** Inspect the profile after the fix (no source rebuild).
-
-**Expected result:** `michat-config.json` parses as JSON and contains
-`"embeddingBaseUrl": "http://127.0.0.1:8081/v1"`; a `michat-config.json.bak` of
-the prior file exists; the value is still present after a 5-second settle window
-(proving a running app did not overwrite it); the effective embedding endpoint
-`:8081` returns 1024 dimensions. The report records the before/after key diff, the
-JSON round-trip parse, the settle-window re-read, and the probe output. No UI
-screenshot is required because the installed 2.2.4 build is not rebuilt in this
-task.
-
-**Isolated method:** file read + loopback HTTP probe; no app relaunch required.
+**Screenshot:** `ac-05-runtime-clean.png`.
 
 ---
 
 ## Human approval gate
 
-The independent verifier writes `.opencode/evidence/<run-id>/report.md` with all
-AC IDs, a non-empty `## Interactive Action Log` recording every click and observed
-reaction, the screenshot list, and command results. `product_verify_pass` is called
-only after every AC passes. No commit, tag, push, or release happens without
-explicit user approval.
+The verifier writes `.opencode/evidence/<run-id>/report.md` containing every AC
+ID, a non-empty `## Interactive Action Log` recording each click and observed
+reaction, the screenshot list, and command results. `product_verify_pass` is
+called only after every AC passes. No commit, tag, push, or release happens
+without explicit user approval.

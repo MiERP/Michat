@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { ChatSession, ChatMessage, ChatScope } from '../types/notebook'
 import type { MessageFeedbackRating } from '../../../shared/types/chat'
 import Logger from '../../../shared/utils/logger'
+import { useTtsStore } from './ttsStore'
 
 let activeSessionRequest = 0
 
@@ -484,6 +485,19 @@ export function setupChatListeners() {
           delete rest[messageId]
           return { messageToNotebook: rest }
         })
+
+        // Auto-read the finished answer when the user enabled speech.
+        const finishedMessage = useChatStore
+          .getState()
+          .messages.find((message) => message.id === messageId)
+        if (
+          finishedMessage?.role === 'assistant' &&
+          finishedMessage.content &&
+          !finishedMessage.content.startsWith('\u274c')
+        ) {
+          const tts = useTtsStore.getState()
+          if (tts.autoRead) void tts.speak(messageId, finishedMessage.content)
+        }
         break
       }
     }

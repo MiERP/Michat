@@ -28,6 +28,10 @@ function mergeSettings(stored: Partial<AppSettings>): AppSettings {
       stored.ragMetadataAwareEnabled ?? defaultSettings.ragMetadataAwareEnabled,
     ragRetrievalDebugEnabled:
       stored.ragRetrievalDebugEnabled ?? defaultSettings.ragRetrievalDebugEnabled,
+    ttsAutoRead: stored.ttsAutoRead ?? defaultSettings.ttsAutoRead,
+    ttsBaseUrl: stored.ttsBaseUrl ?? defaultSettings.ttsBaseUrl,
+    ttsVoice: stored.ttsVoice ?? defaultSettings.ttsVoice,
+    ttsSpeed: stored.ttsSpeed ?? defaultSettings.ttsSpeed,
     prompts: {
       quiz: {
         'vi-VN': stored.prompts?.quiz?.['vi-VN'] ?? defaultSettings.prompts!.quiz!['vi-VN'],

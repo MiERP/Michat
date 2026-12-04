@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useChatStore } from '../../src/renderer/src/store/chatStore'
+import { useChatStore, setupChatListeners } from '../../src/renderer/src/store/chatStore'
+import { useTtsStore } from '../../src/renderer/src/store/ttsStore'
 import type { ChatMessage, ChatSession } from '../../src/renderer/src/types/notebook'
 
 const session = (id: string, notebookId = id): ChatSession =>
@@ -299,5 +300,70 @@ describe('chat navigation and concurrent streams', () => {
 
     expect(await useChatStore.getState().setMessageFeedback('reply-1', 'dislike')).toBe(false)
     expect(useChatStore.getState().messages[0].feedback).toBe('like')
+  })
+})
+
+describe('auto-read on stream finish', () => {
+  let emitChunk: (data: Record<string, unknown>) => void
+  let cleanup: () => void
+
+  function setup(autoRead: boolean, content: string): ReturnType<typeof vi.fn> {
+    emitChunk = () => {}
+    cleanup = () => {}
+    vi.stubGlobal('window', {
+      api: {
+        onMessageChunk: (callback: (data: Record<string, unknown>) => void) => {
+          emitChunk = callback
+          return () => {}
+        },
+        onMessageCreated: () => () => {},
+        onMessageError: () => () => {},
+        onSessionAutoSwitched: () => () => {}
+      }
+    })
+    cleanup = setupChatListeners()
+
+    const speak = vi.fn().mockResolvedValue(undefined)
+    useTtsStore.setState({ autoRead, speak })
+    useChatStore.setState({
+      messages: [{ ...message('reply-1', 'a'), content, isStreaming: false }],
+      streamingMessages: { a: 'reply-1' },
+      messageToNotebook: { 'reply-1': { notebookId: 'a', content, reasoningContent: '' } }
+    })
+    return speak
+  }
+
+  beforeEach(() => {
+    useChatStore.setState(useChatStore.getInitialState(), true)
+    useTtsStore.setState(useTtsStore.getInitialState(), true)
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('reads a finished assistant answer when auto-read is on', () => {
+    const speak = setup(true, 'Câu trả lời hoàn chỉnh')
+
+    emitChunk({ messageId: 'reply-1', type: 'finish', metadata: {} })
+
+    expect(speak).toHaveBeenCalledWith('reply-1', 'Câu trả lời hoàn chỉnh')
+  })
+
+  it('stays silent when auto-read is off', () => {
+    const speak = setup(false, 'Câu trả lời')
+
+    emitChunk({ messageId: 'reply-1', type: 'finish', metadata: {} })
+
+    expect(speak).not.toHaveBeenCalled()
+  })
+
+  it('never reads an error message aloud', () => {
+    const speak = setup(true, '\u274c Error: model offline')
+
+    emitChunk({ messageId: 'reply-1', type: 'finish', metadata: {} })
+
+    expect(speak).not.toHaveBeenCalled()
   })
 })

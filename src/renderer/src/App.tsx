@@ -13,6 +13,7 @@ import { useNotebookStore } from './store/notebookStore'
 import { useI18nStore } from './store/i18nStore'
 import { useOnboardingStore } from './store/onboardingStore'
 import { useShortcutExecutor } from './hooks/useShortcutExecutor'
+import { useTtsStore } from './store/ttsStore'
 import { initPlatform } from './lib/platform'
 import i18n from './i18n'
 
@@ -25,6 +26,7 @@ function App(): React.JSX.Element {
     isLoading: onboardingLoading,
     initOnboarding
   } = useOnboardingStore()
+  const initTts = useTtsStore((state) => state.init)
 
   // Activate the shortcut executor
   useShortcutExecutor()
@@ -41,6 +43,11 @@ function App(): React.JSX.Element {
     const cleanup = setupChatListeners()
     return cleanup
   }, [])
+
+  // Load speech preferences and keep them in sync with Settings.
+  useEffect(() => {
+    void initTts()
+  }, [initTts])
 
   // Initialize the theme
   useEffect(() => {

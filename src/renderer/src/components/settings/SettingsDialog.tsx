@@ -1,13 +1,15 @@
-import { Globe, Server, HelpCircle, MessageSquare, Keyboard } from 'lucide-react'
+import { Globe, Server, HelpCircle, MessageSquare, Keyboard, Volume2 } from 'lucide-react'
 import { useState, useEffect, useMemo, ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import GeneralSettings from './GeneralSettings'
 import { useUIStore } from '../../store/uiStore'
 import ApiSettings from './ApiSettings'
+import TtsSettings from './TtsSettings'
 import PromptsSettings from './PromptsSettings'
 import ShortcutSettings from './ShortcutSettings'
 import AboutSettings from './AboutSettings'
 import SettingsContentPanel from './SettingsContentPanel'
+import { changedSettings } from './settingsDiff'
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
 import {
   Sidebar,
@@ -32,15 +34,23 @@ export default function SettingsDialog(): ReactElement {
     }
   }
 
-  // Load initial settings
+  // Load a fresh snapshot every time the dialog opens. The dialog is mounted
+  // for the whole app lifetime, so loading only on mount would show stale
+  // values (for example the composer's auto-read toggle).
   useEffect(() => {
-    const loadSettings = async () => {
+    if (!isSettingsOpen) return
+    let cancelled = false
+    const loadSettings = async (): Promise<void> => {
       const settings = await window.api.settings.getAll()
+      if (cancelled) return
       setOriginalSettings(settings)
       setPendingSettings(settings)
     }
-    loadSettings()
-  }, [])
+    void loadSettings()
+    return () => {
+      cancelled = true
+    }
+  }, [isSettingsOpen])
 
   const hasChanges = useMemo(() => {
     if (originalSettings && pendingSettings) {
@@ -63,6 +73,13 @@ export default function SettingsDialog(): ReactElement {
       label: t('apiSettings'),
       title: t('apiSettings'),
       description: t('apiSettingsDesc')
+    },
+    {
+      id: 'tts',
+      icon: Volume2,
+      label: t('ttsSettings'),
+      title: t('ttsSettings'),
+      description: t('ttsSettingsDesc')
     },
     {
       id: 'prompts',
@@ -96,10 +113,16 @@ export default function SettingsDialog(): ReactElement {
 
   // Confirm and save
   const handleConfirm = async () => {
-    if (pendingSettings) {
-      await window.api.settings.update(pendingSettings)
-      setOriginalSettings(pendingSettings)
+    if (!pendingSettings) return
+    const updates = originalSettings
+      ? changedSettings(pendingSettings, originalSettings)
+      : pendingSettings
+    if (Object.keys(updates).length > 0) {
+      await window.api.settings.update(updates)
     }
+    const fresh = await window.api.settings.getAll()
+    setOriginalSettings(fresh)
+    setPendingSettings(fresh)
   }
 
   // Cancel changes
@@ -167,6 +190,12 @@ export default function SettingsDialog(): ReactElement {
                     />
                   )}
                   {activeSection === 'api' && <ApiSettings />}
+                  {pendingSettings && activeSection === 'tts' && (
+                    <TtsSettings
+                      settings={pendingSettings}
+                      onSettingsChange={updatePendingSettings}
+                    />
+                  )}
                   {pendingSettings && activeSection === 'prompts' && (
                     <PromptsSettings
                       settings={pendingSettings}

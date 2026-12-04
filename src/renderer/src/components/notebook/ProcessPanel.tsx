@@ -7,11 +7,14 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Filter,
-  X
+  X,
+  Volume2,
+  VolumeX
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useChatStore } from '../../store/chatStore'
 import { useNotebookStore } from '../../store/notebookStore'
+import { useTtsStore } from '../../store/ttsStore'
 import MessageList from './chat/MessageList'
 import NotebookSummaryCard from './chat/NotebookSummaryCard'
 import { Button } from '../ui/button'
@@ -48,6 +51,14 @@ export default function ProcessPanel({
     setRagScope
   } = useChatStore()
   const { currentNotebook, updateNotebook } = useNotebookStore()
+  const ttsAutoRead = useTtsStore((state) => state.autoRead)
+  const ttsBaseUrl = useTtsStore((state) => state.baseUrl)
+  const setTtsAutoRead = useTtsStore((state) => state.setAutoRead)
+  const stopTts = useTtsStore((state) => state.stop)
+  const ttsConfigured = Boolean(ttsBaseUrl.trim())
+  let ttsToggleLabel = t('ttsEnable')
+  if (!ttsConfigured) ttsToggleLabel = t('ttsNotConfigured')
+  else if (ttsAutoRead) ttsToggleLabel = t('ttsDisable')
 
   const ragScopeLabel = ragScope
     ? [
@@ -212,6 +223,11 @@ export default function ProcessPanel({
   const handleStop = async (): Promise<void> => {
     if (!canStop || !currentNotebookId) return
     await abortMessage(currentNotebookId)
+  }
+
+  const handleToggleTts = (): void => {
+    if (ttsAutoRead) stopTts()
+    void setTtsAutoRead(!ttsAutoRead)
   }
 
   // Use a ref to store the handleSend function reference and avoid re-registering listeners often
@@ -458,8 +474,25 @@ export default function ProcessPanel({
             }
             disabled={!currentSession || isCurrentNotebookStreaming || !apiReady}
             rows={1}
-            className="w-full bg-transparent border-0 pl-4 pr-14 py-3 text-sm text-foreground placeholder-muted-foreground resize-none focus-visible:ring-0 focus-visible:ring-offset-0 overflow-y-auto min-h-[84px] max-h-[280px]"
+            className="w-full bg-transparent border-0 pl-4 pr-24 py-3 text-sm text-foreground placeholder-muted-foreground resize-none focus-visible:ring-0 focus-visible:ring-offset-0 overflow-y-auto min-h-[84px] max-h-[280px]"
           />
+
+          {/* Auto-read toggle: turns speech for new answers on or off */}
+          <Button
+            onClick={handleToggleTts}
+            disabled={!ttsConfigured}
+            variant="ghost"
+            size="icon"
+            data-testid="tts-toggle"
+            aria-pressed={ttsAutoRead}
+            aria-label={ttsToggleLabel}
+            title={ttsToggleLabel}
+            className={`absolute right-12 bottom-3 w-8 h-8 rounded-full ${
+              ttsAutoRead ? 'text-primary' : 'text-muted-foreground'
+            }`}
+          >
+            {ttsAutoRead ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          </Button>
 
           {/* Send/stop button - switches dynamically */}
           {isCurrentNotebookStreaming ? (

@@ -105,5 +105,8 @@
   "preview": "Xem trước",
   "sourceCode": "Mã nguồn",
   "splitView": "Chế độ chia đôi",
-  "apiNotConfigured": "Chưa cấu hình API. Mở Cài đặt > API để kết nối API cục bộ."
+  "apiNotConfigured": "Chưa cấu hình API. Mở Cài đặt > API để kết nối API cục bộ.",
+  "ttsEnable": "Bật đọc tự động",
+  "ttsDisable": "Tắt đọc tự động",
+  "ttsNotConfigured": "Chưa cấu hình giọng đọc. Mở Cài đặt > Đọc câu trả lời."
 }

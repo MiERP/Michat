@@ -154,5 +154,21 @@
   "connectionEmbeddingFailed": "Embedding chưa sẵn sàng.",
   "updates": "Cập nhật",
   "readyToInstall": "Bản cập nhật đã sẵn sàng cài đặt",
-  "confirmInstall": "Cài bản cập nhật đã tải xuống ngay? MiChat sẽ khởi động lại."
+  "confirmInstall": "Cài bản cập nhật đã tải xuống ngay? MiChat sẽ khởi động lại.",
+  "ttsSettings": "Đọc câu trả lời",
+  "ttsSettingsDesc": "Cấu hình giọng đọc cục bộ để MiChat đọc to câu trả lời",
+  "ttsAutoRead": "Tự động đọc câu trả lời",
+  "ttsAutoReadDesc": "Đọc to mỗi câu trả lời mới của trợ lý. Bạn có thể tắt nhanh bằng nút loa cạnh khung chat.",
+  "ttsBaseUrl": "Địa chỉ API TTS",
+  "ttsBaseUrlDesc": "URL loopback tương thích OpenAI, kết thúc bằng /v1 (ví dụ http://127.0.0.1:8082/v1)",
+  "ttsTest": "Kiểm tra giọng đọc",
+  "ttsTesting": "Đang kiểm tra...",
+  "ttsTestOk": "Đã tạo {{bytes}} byte âm thanh ({{contentType}}).",
+  "ttsTestFailed": "Không kết nối được giọng đọc",
+  "ttsTestHint": "Bấm Kiểm tra giọng đọc để tải danh sách giọng và cấu hình tốc độ.",
+  "ttsVoice": "Giọng đọc",
+  "ttsVoiceDesc": "Chọn giọng do server TTS cung cấp.",
+  "ttsVoiceDefault": "Giọng mặc định của server",
+  "ttsSpeed": "Tốc độ đọc",
+  "ttsSpeedDesc": "1.00× là tốc độ bình thường; thấp hơn để đọc chậm, cao hơn để đọc nhanh."
 }

@@ -21,6 +21,12 @@ export const defaultSettings: AppSettings = {
   ragDocTopK: 8,
   ragMetadataAwareEnabled: true,
   ragRetrievalDebugEnabled: false,
+  // TTS defaults to the third local service port next to chat (8080) and
+  // embeddings (8081). Auto-read stays off until the user opts in.
+  ttsAutoRead: false,
+  ttsBaseUrl: 'http://127.0.0.1:8082/v1',
+  ttsVoice: '',
+  ttsSpeed: 1,
   prompts: {
     quiz: {
       'vi-VN': `Bạn là một chuyên gia tạo câu hỏi chuyên nghiệp. Dựa trên nội dung cơ sở tri thức dưới đây, hãy tạo {{QUESTION_COUNT}} câu hỏi trắc nghiệm một đáp án để kiểm tra kiến thức.

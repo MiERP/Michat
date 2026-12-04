@@ -9,6 +9,7 @@ import type {
 } from '../shared/types/chat'
 import type { Notebook, Note, AppSettings, ShortcutAction, ShortcutConfig } from '../shared/types'
 import type { PublicApiConfig, SaveApiConfigInput, ApiTestResult } from '../shared/types/api'
+import type { TtsSynthesizeResult, TtsTestInput, TtsTestResult } from '../shared/types/tts'
 import type {
   KnowledgeDocument,
   KnowledgeChunk,
@@ -151,6 +152,12 @@ declare global {
         rating: 'like' | 'dislike' | null
       ) => Promise<{ success: boolean; error?: string }>
       copyToClipboard: (text: string) => Promise<{ success: boolean }>
+
+      // Local text-to-speech (OpenAI-compatible, loopback only)
+      tts: {
+        synthesize: (text: string) => Promise<TtsSynthesizeResult>
+        test: (config?: TtsTestInput) => Promise<TtsTestResult>
+      }
 
       // Streaming message listeners (AI SDK streaming protocol format)
       onMessageChunk: (

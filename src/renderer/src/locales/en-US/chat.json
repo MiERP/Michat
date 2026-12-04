@@ -34,5 +34,7 @@
   "like": "Helpful",
   "dislike": "Not helpful",
   "deleteMessageConfirmTitle": "Delete this message?",
-  "deleteMessageConfirmDescription": "Your message and its reply will be removed from this conversation."
+  "deleteMessageConfirmDescription": "Your message and its reply will be removed from this conversation.",
+  "readAloud": "Read aloud",
+  "stopReading": "Stop reading"
 }

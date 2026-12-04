@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeKatex from 'rehype-katex'
-import { BookPlus, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
+import { BookPlus, Square, ThumbsDown, ThumbsUp, Trash2, Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ChatMessage } from '../../../types/notebook'
 import type { ChatCitation, MessageFeedbackRating } from '../../../../../shared/types/chat'
@@ -13,6 +13,7 @@ import { useItemStore } from '../../../store/itemStore'
 import { useNotebookStore } from '../../../store/notebookStore'
 import { useCitationStore } from '../../../store/citationStore'
 import { useChatStore } from '../../../store/chatStore'
+import { useTtsStore } from '../../../store/ttsStore'
 import { isPersistedMessageId, nextFeedbackRating } from './messageActions'
 import { ensureInlineCitationPlacement } from './citationFormatting'
 import { preserveLegalLineBreaks } from './formatMarkdown'
@@ -52,6 +53,9 @@ export default function MessageItem({ message }: MessageItemProps): ReactElement
   const setCitation = useCitationStore((state) => state.setCitation)
   const deleteUserMessage = useChatStore((state) => state.deleteUserMessage)
   const setMessageFeedback = useChatStore((state) => state.setMessageFeedback)
+  const speakMessage = useTtsStore((state) => state.speak)
+  const speakingMessageId = useTtsStore((state) => state.speakingMessageId)
+  const isSpeaking = speakingMessageId === message.id
   const visibleCitations = useMemo<ChatCitation[]>(
     () => message.metadata?.citations || [],
     [message.metadata?.citations]
@@ -361,6 +365,27 @@ export default function MessageItem({ message }: MessageItemProps): ReactElement
         {/* Action buttons - only shown when reply is complete and has content */}
         {message.content && !isStreaming && (
           <div className="flex items-center gap-2 self-start ml-2">
+            {/* Read this answer aloud */}
+            <Button
+              onClick={() => void speakMessage(message.id, message.content)}
+              data-testid="assistant-message-speak"
+              variant="ghost"
+              className={`px-2 py-1 text-xs h-auto focus-visible:opacity-100 ${
+                isSpeaking
+                  ? 'text-primary opacity-100'
+                  : 'text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100'
+              }`}
+              title={isSpeaking ? t('chat:stopReading') : t('chat:readAloud')}
+              aria-label={isSpeaking ? t('chat:stopReading') : t('chat:readAloud')}
+              aria-pressed={isSpeaking}
+            >
+              {isSpeaking ? (
+                <Square className="w-3 h-3" fill="currentColor" />
+              ) : (
+                <Volume2 className="w-3 h-3" />
+              )}
+            </Button>
+
             {/* Copy button */}
             <Button
               onClick={handleCopy}

@@ -34,5 +34,7 @@
   "frequencyPenalty": "Phạt tần suất",
   "presencePenalty": "Phạt hiện diện",
   "systemPrompt": "Lời nhắc hệ thống",
-  "advancedSettings": "Cài đặt nâng cao"
+  "advancedSettings": "Cài đặt nâng cao",
+  "readAloud": "Đọc to câu trả lời",
+  "stopReading": "Dừng đọc"
 }

@@ -5,7 +5,8 @@ import {
   ClipboardSchemas,
   KnowledgeSchemas,
   NoteSchemas,
-  SettingsSchemas
+  SettingsSchemas,
+  TtsSchemas
 } from '../src/main/ipc/validation'
 
 describe('ipc validation schemas', () => {
@@ -152,5 +153,16 @@ describe('ipc validation schemas', () => {
   it('caps clipboard payloads', () => {
     expect(ClipboardSchemas.writeText.parse({ text: 'copy me' }).text).toBe('copy me')
     expect(() => ClipboardSchemas.writeText.parse({ text: '' })).toThrow()
+  })
+
+  it('validates text-to-speech requests', () => {
+    expect(TtsSchemas.synthesize.parse({ text: 'Xin chào' }).text).toBe('Xin chào')
+    expect(() => TtsSchemas.synthesize.parse({ text: '' })).toThrow()
+    expect(() => TtsSchemas.synthesize.parse({ text: 'x'.repeat(6001) })).toThrow()
+    expect(() => TtsSchemas.synthesize.parse({ text: 'ok', baseUrl: 'http://evil' })).toThrow()
+
+    expect(TtsSchemas.test.parse({ speed: 1.25 }).speed).toBe(1.25)
+    expect(() => TtsSchemas.test.parse({ speed: 3 })).toThrow()
+    expect(() => TtsSchemas.test.parse({ unknown: true })).toThrow()
   })
 })

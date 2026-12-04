@@ -19,6 +19,7 @@ import { registerUpdateHandlers } from './updateHandlers'
 import { registerItemHandlers } from './itemHandlers'
 import { registerShortcutHandlers } from './shortcutHandlers'
 import { registerClipboardHandlers } from './clipboardHandlers'
+import { registerTtsHandlers } from './ttsHandlers'
 import type { NotebookSummaryService } from '../services/NotebookSummaryService'
 
 /**
@@ -56,6 +57,7 @@ export function registerAllHandlers(
   registerItemHandlers(knowledgeService)
   registerShortcutHandlers(shortcutManager, store)
   registerClipboardHandlers()
+  registerTtsHandlers()
   console.log('[IPC] All handlers registered')
 }
 
@@ -66,5 +68,6 @@ export {
   registerNotebookHandlers,
   registerNoteHandlers,
   registerKnowledgeHandlers,
-  registerQuizHandlers
+  registerQuizHandlers,
+  registerTtsHandlers
 }

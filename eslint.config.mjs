@@ -18,6 +18,7 @@ export default defineConfig(
       '**/out',
       '.claude/**',
       '.opencode/**',
+      '.scratch/**',
       'resources/**',
       'scripts/**/*.cjs'
     ]
