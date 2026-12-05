@@ -19,7 +19,15 @@ import type { DocumentLoadResult, SectionInfo } from './loaders/types'
 import { extractSectionsFromMarkdown } from './loaders/sections'
 
 const HEADING_REGEX = /^#{1,6}\s+\S/m
-const LEGAL_ARTICLE_LINE_REGEX = /^\s*Điều\s+\d+[a-z]?(?:\s*$|[.:]\s*\S)/gim
+/**
+ * Article lines may be wrapped in the typographic quotes/bold markers that
+ * amending laws use when they quote the amended text ("“Điều 19. ...",
+ * "**Điều 20. ...**"). The decoration is stripped before matching so those
+ * headings still become sections instead of being folded into the previous
+ * article.
+ */
+const LEGAL_ARTICLE_DECORATION = /^[“"'*_ \t]*/u
+const LEGAL_ARTICLE_LINE_REGEX = /^[“"'*_ \t]*Điều\s+\d+[a-z]?(?:\s*$|[.:]\s*\S)/gim
 
 export class MarkdownNormalizer {
   /**
@@ -122,9 +130,10 @@ export class MarkdownNormalizer {
     const section = /^(Mục)\s+(\d+)(.*)$/iu.exec(line)
     if (section && this.isHeadingTitleRest(section[3])) return 2
 
-    if (/^(Điều)\s+(\d+[a-z]?)[.:]\s*\S/iu.test(line)) return 3
+    const article = line.replace(LEGAL_ARTICLE_DECORATION, '')
+    if (/^(Điều)\s+(\d+[a-z]?)[.:]\s*\S/iu.test(article)) return 3
     // Consolidated legal PDFs often put the article number on its own line.
-    if (/^(Điều)\s+(\d+[a-z]?)\s*$/iu.test(line)) return 3
+    if (/^(Điều)\s+(\d+[a-z]?)\s*$/iu.test(article)) return 3
 
     return null
   }

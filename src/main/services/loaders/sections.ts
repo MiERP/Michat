@@ -102,6 +102,22 @@ const HEADING_LINE_REGEX = /^(#{1,6})[ \t]+(.+?)[ \t]*$/
 const FENCE_LINE_REGEX = /^[ \t]*(```|~~~)/
 
 /**
+ * Heading titles can inherit decorative markers from the source: legal
+ * amending laws quote the amended article ("“Điều 19. Quyền nhân thân") and
+ * DOCX conversion keeps bold markers ("**Điều 20. Quyền tài sản**"). Strip
+ * them so the section title (and therefore article lookup) starts with
+ * "Điều N".
+ */
+function cleanHeadingTitle(raw: string): string {
+  return raw
+    .replace(/\s+#+\s*$/, '')
+    .trim()
+    .replace(/^[“"']\s*/u, '')
+    .replace(/^\*\*(.+)\*\*$/u, '$1')
+    .trim()
+}
+
+/**
  * Suy ra cây section từ chính markdown đã lưu.
  *
  * Đây là nguồn offset "chuẩn" duy nhất: sau khi normalizer chèn heading, offset
@@ -129,7 +145,7 @@ export function extractSectionsFromMarkdown(content: string): SectionInfo[] {
     const match = HEADING_LINE_REGEX.exec(line)
     if (!match) continue
 
-    const title = match[2].replace(/\s+#+\s*$/, '').trim()
+    const title = cleanHeadingTitle(match[2])
     if (!title) continue
 
     flat.push({

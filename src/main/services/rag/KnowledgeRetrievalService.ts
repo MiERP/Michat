@@ -659,6 +659,235 @@ export class KnowledgeRetrievalService {
       })
     }
 
+    // Section rows are created at import time. Older imports (and documents
+    // whose headers came wrapped in a quote or bold markers) can be missing a
+    // section for an article that is clearly present in the chunk text, which
+    // made a follow-up like "nội dung khoản 3 Điều 19 là gì" refuse to answer
+    // even though the article was cited one turn earlier. Recover the missing
+    // article block straight from the chunk text.
+    const blockCoversRef = (block: SearchResult, ref: string): boolean => {
+      const titlePath = normalizeLegalText((block.sectionPath ?? []).join(' '))
+      return new RegExp(
+        `\\bdieu\\s+${escapeRegExp(normalizeLegalText(ref))}(?![0-9a-z])`,
+        'u'
+      ).test(titlePath)
+    }
+
+    const coveredRefs = new Set<string>()
+    for (const block of blocks) {
+      for (const ref of articleRefs) {
+        if (blockCoversRef(block, ref)) coveredRefs.add(ref)
+      }
+    }
+    const missingRefs = articleRefs.filter((ref) => !coveredRefs.has(ref))
+    const recoveryBudget = maxArticles - coveredRefs.size
+    if (missingRefs.length > 0 && recoveryBudget > 0) {
+      // When the question names a specific law, structural recovery must stay
+      // inside that law. Otherwise a same-numbered article from another law in
+      // the notebook could be returned for a named-law question.
+      const lawDocumentIds =
+        lawScoped.length > 0
+          ? [...new Set(lawScoped.map((section) => section.documentId))]
+          : undefined
+      const preferredScope = options.documentIds?.length ? options.documentIds : lawDocumentIds
+
+      let recovered = this.getArticleBlocksFromChunks(notebookId, missingRefs, {
+        documentIds: preferredScope,
+        maxChars,
+        maxArticles: recoveryBudget
+      })
+
+      const stillMissing = missingRefs.filter(
+        (ref) => !recovered.some((block) => blockCoversRef(block, ref))
+      )
+      // The seed document chosen by semantic ranking may contain only one of
+      // the requested articles. Widen once: to the named law's documents when
+      // applicable, or to the whole notebook for a generic question.
+      const widerBudget = recoveryBudget - recovered.length
+      const scopeKey = (ids?: string[]): string => (ids?.length ? [...ids].sort().join('|') : '')
+      if (
+        stillMissing.length > 0 &&
+        widerBudget > 0 &&
+        preferredScope?.length &&
+        scopeKey(lawDocumentIds) !== scopeKey(preferredScope)
+      ) {
+        const wider = this.getArticleBlocksFromChunks(notebookId, stillMissing, {
+          documentIds: lawDocumentIds,
+          maxChars,
+          maxArticles: widerBudget
+        })
+        recovered = [...recovered, ...wider]
+      }
+
+      for (const block of recovered) {
+        blocks.push({ ...block, score: 2 - blocks.length * 0.01 })
+        for (const ref of articleRefs) {
+          if (blockCoversRef(block, ref)) coveredRefs.add(ref)
+        }
+      }
+    }
+
+    return blocks
+  }
+
+  /**
+   * Recover whole-article blocks from raw chunk text when the section index has
+   * no row for the requested article. Headings are matched at line start, with
+   * the quote/bold decoration used by amending laws, and the block ends at the
+   * next article heading so adjacent articles do not leak into the context.
+   */
+  private getArticleBlocksFromChunks(
+    notebookId: string,
+    articleRefs: string[],
+    options: { documentIds?: string[]; maxChars: number; maxArticles: number }
+  ): SearchResult[] {
+    if (articleRefs.length === 0) return []
+
+    const db = getDatabase()
+    const conditions = [eq(chunks.notebookId, notebookId)]
+    if (options.documentIds?.length) {
+      conditions.push(inArray(chunks.documentId, options.documentIds))
+    }
+
+    const rows = db
+      .select({
+        id: chunks.id,
+        documentId: chunks.documentId,
+        content: chunks.content,
+        metadata: chunks.metadata,
+        chunkIndex: chunks.chunkIndex,
+        startOffset: chunks.startOffset,
+        endOffset: chunks.endOffset,
+        documentTitle: documents.title,
+        documentType: documents.type,
+        sourceUri: documents.sourceUri,
+        documentMetadata: documents.metadata
+      })
+      .from(chunks)
+      .innerJoin(documents, eq(chunks.documentId, documents.id))
+      .where(and(...conditions))
+      .orderBy(chunks.documentId, chunks.chunkIndex)
+      .all()
+
+    if (rows.length === 0) return []
+
+    const byDocument = new Map<string, typeof rows>()
+    for (const row of rows) {
+      const list = byDocument.get(row.documentId) ?? []
+      list.push(row)
+      byDocument.set(row.documentId, list)
+    }
+
+    const nextArticleHeading =
+      /(?:^|\n)(?:#{1,6}[ \t]+)?[“"'*_ \t]*Điều\s+\d+[a-z]?(?:[.:]?[ \t]+(?=\p{Lu})|[.:]?[ \t]*(?=\r?\n|$))/u
+    const blocks: SearchResult[] = []
+
+    for (const ref of articleRefs) {
+      const refNorm = normalizeLegalText(ref)
+      const headingPattern = new RegExp(
+        `(?:^|\\n)(?:#{1,6}[ \\t]+)?[“"'*_ \\t]*Điều\\s+${escapeRegExp(refNorm)}(?![0-9a-z])[.:]?[ \\t]*`,
+        'iu'
+      )
+
+      let found: { documentChunks: typeof rows; index: number; headingStart: number } | undefined
+      for (const documentChunks of byDocument.values()) {
+        const index = documentChunks.findIndex((chunk) => headingPattern.test(chunk.content))
+        if (index < 0) continue
+        const match = headingPattern.exec(documentChunks[index].content)
+        if (!match || match.index === undefined) continue
+        const headingStart =
+          documentChunks[index].content[match.index] === '\n' ? match.index + 1 : match.index
+        found = { documentChunks, index, headingStart }
+        break
+      }
+      if (!found) continue
+
+      const startChunk = found.documentChunks[found.index]
+      const rawStart = startChunk.content.slice(found.headingStart)
+      const headingEnd = rawStart.search(/\r?\n/u)
+      const headingLine = headingEnd < 0 ? rawStart : rawStart.slice(0, headingEnd)
+      const title =
+        headingLine
+          .replace(/^#{1,6}[ \t]+/u, '')
+          .replace(/^[“"'*_\s]+/u, '')
+          .replace(/[”"'*_\s]+$/u, '')
+          .trim() || `Điều ${ref}`
+
+      const pieces: Array<{ content: string; startOffset: number; endOffset: number }> = []
+      let lengthBudget = options.maxChars
+      if (hasOffsets(startChunk)) {
+        pieces.push({
+          content: rawStart,
+          startOffset: startChunk.startOffset + found.headingStart,
+          endOffset: startChunk.endOffset
+        })
+      }
+      let plain = rawStart
+      lengthBudget -= rawStart.length
+
+      for (
+        let cursor = found.index + 1;
+        cursor < found.documentChunks.length && lengthBudget > 0;
+        cursor += 1
+      ) {
+        const next = found.documentChunks[cursor]
+        // Stop at the next article heading so adjacent articles never leak
+        // into this block. A chunk can carry the tail of the current article
+        // before the next heading, so keep that prefix instead of dropping the
+        // whole chunk.
+        const boundaryInNext = nextArticleHeading.exec(next.content)
+        const keepLength = boundaryInNext?.index ?? next.content.length
+        const piece = next.content.slice(0, keepLength)
+
+        if (piece.length > 0) {
+          if (!hasOffsets(startChunk)) {
+            plain += `\n${piece}`
+          } else if (hasOffsets(next)) {
+            pieces.push({
+              content: piece,
+              startOffset: next.startOffset,
+              endOffset: next.startOffset + piece.length
+            })
+          }
+          lengthBudget -= piece.length
+        }
+        if (boundaryInNext?.index !== undefined) break
+      }
+
+      let merged =
+        hasOffsets(startChunk) && pieces.length > 0 ? mergeOverlappingChunks(pieces) : plain
+
+      const headingSearchStart = Math.min(merged.length, headingLine.length)
+      const boundary = nextArticleHeading.exec(merged.slice(headingSearchStart))
+      if (boundary?.index !== undefined) {
+        merged = merged.slice(0, headingSearchStart + boundary.index)
+      }
+      merged = merged.trim().slice(0, options.maxChars)
+      if (!merged) continue
+
+      blocks.push({
+        chunkId: startChunk.id,
+        documentId: startChunk.documentId,
+        documentTitle: startChunk.documentTitle,
+        documentType: startChunk.documentType,
+        sourceUri: startChunk.sourceUri || undefined,
+        pageNumber: this.resolveChunkPageNumber(
+          (startChunk.documentMetadata as Record<string, unknown> | null) || undefined,
+          (startChunk.metadata as Record<string, unknown> | null) || undefined,
+          hasOffsets(startChunk) ? startChunk.startOffset + found.headingStart : null,
+          hasOffsets(startChunk) ? startChunk.endOffset : null
+        ),
+        sectionPath: [title],
+        content: merged,
+        matchedContent: merged,
+        score: 2 - blocks.length * 0.01,
+        chunkIndex: startChunk.chunkIndex,
+        metadata: (startChunk.metadata as Record<string, unknown> | null) || undefined
+      })
+
+      if (blocks.length >= options.maxArticles) break
+    }
+
     return blocks
   }
 

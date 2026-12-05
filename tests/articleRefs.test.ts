@@ -2,12 +2,54 @@ import { describe, expect, it } from 'vitest'
 import {
   extractArticleRefs,
   extractArticleRefsFromContent,
+  extractClauseRefs,
   matchesArticleRef,
   mergeSearchResults,
   prioritizeArticleMatches
 } from '../src/main/utils/articleRefs'
 
 describe('articleRefs', () => {
+  describe('extractClauseRefs', () => {
+    it('pairs each clause with its own article in either order', () => {
+      expect(extractClauseRefs('nội dung của khoản 3 điều 19 và khoản 1 điều 20 là gì')).toEqual([
+        { article: '19', clause: '3' },
+        { article: '20', clause: '1' }
+      ])
+      expect(extractClauseRefs('Điều 19 khoản 3 quy định gì?')).toEqual([
+        { article: '19', clause: '3' }
+      ])
+      expect(extractClauseRefs('Điều 19 khoản 3 và Điều 20 khoản 1')).toEqual([
+        { article: '19', clause: '3' },
+        { article: '20', clause: '1' }
+      ])
+    })
+
+    it('does not bind a reverse-order clause to the article after và or a comma', () => {
+      const andRefs = extractClauseRefs('Điều 19 khoản 3 và Điều 20 khoản 1')
+      expect(andRefs).toHaveLength(2)
+      expect(andRefs).toEqual(
+        expect.arrayContaining([
+          { article: '19', clause: '3' },
+          { article: '20', clause: '1' }
+        ])
+      )
+
+      const commaRefs = extractClauseRefs('Điều 19 khoản 3, Điều 20 khoản 1')
+      expect(commaRefs).toHaveLength(2)
+      expect(commaRefs).toEqual(
+        expect.arrayContaining([
+          { article: '19', clause: '3' },
+          { article: '20', clause: '1' }
+        ])
+      )
+    })
+
+    it('returns no pairs when the question does not bind a clause to an article', () => {
+      expect(extractClauseRefs('khoản 3 quy định gì?')).toEqual([])
+      expect(extractClauseRefs('Điều 19 quy định gì?')).toEqual([])
+    })
+  })
+
   describe('extractArticleRefs', () => {
     it('extracts unique article numbers from a question', () => {
       expect(extractArticleRefs('Điều 8 khoản 2 và Điều 26, Điều 198b, Điều 8')).toEqual([

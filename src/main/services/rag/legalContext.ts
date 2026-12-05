@@ -83,6 +83,16 @@ export function mergeOverlappingChunks(chunks: OffsetChunk[]): string {
 }
 
 /**
+ * A "term" that is actually an article/clause reference ("khoản 3 Điều 19 và
+ * khoản 1 Điều 20") is a request for the content of those clauses, not a
+ * definition lookup. Treating it as a definition query changes retrieval
+ * scoring/expansion and made follow-up questions about a cited clause fail.
+ */
+function isArticleReferenceTerm(term: string): boolean {
+  return /(?:^|[^\p{L}\p{N}])(?:điều|khoản|chương|mục)\s+(?:\d+[a-z]?|[ivxlcdm]+\b)/iu.test(term)
+}
+
+/**
  * Extract the term from a definition question.
  *
  * Examples:
@@ -99,7 +109,7 @@ export function extractDefinitionTerm(query: string): string | null {
   )
   if (directDefinition && !/là\s+gì/iu.test(cleaned)) {
     const term = directDefinition[1].trim().replace(/[.,;:]+$/u, '')
-    if (term.length >= 3) return term
+    if (term.length >= 3 && !isArticleReferenceTerm(term)) return term
   }
 
   // Strip a leading "Định nghĩa tại Điều 3," / "Khái niệm về" prefix before
@@ -124,7 +134,7 @@ export function extractDefinitionTerm(query: string): string | null {
       .replace(/\s+(?:được\s+)?(?:định nghĩa|hiểu)$/iu, '')
       .replace(/^(?:theo\s+[^,]+,\s*)/iu, '')
       .trim()
-    if (term && term.length >= 3) return term
+    if (term && term.length >= 3 && !isArticleReferenceTerm(term)) return term
   }
 
   return null

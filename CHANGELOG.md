@@ -2,11 +2,19 @@
 
 All notable changes to MiChat are documented in this file.
 
-## [2.4.0] - 2026-12-04
+## [2.4.0] - 2026-12-05
 
-### Changed
+### Added
 
 - Read assistant answers aloud with a local OpenAI-compatible TTS server (settings, auto-read toggle, per-message playback).
+
+### Fixed
+
+- **Legal article retrieval and clause accuracy.** Article headings wrapped in typographic quotes or
+  bold markers (common in amending laws such as 07/2022/QH15) are now indexed as sections; when a
+  section row is missing, the full article is recovered from chunk text with correct article
+  boundaries and law scoping. Questions about `khoản N Điều M` now pin each clause to its own article,
+  so the answer no longer borrows a same-numbered clause from a neighbouring article.
 
 ## [2.3.0] - 2026-12-02
 

@@ -48,6 +48,14 @@ works, and feedback is very welcome.
 MiChat does **not** bundle models, start a model server, or manage model files.
 You configure an API once and MiChat uses it for chat and embeddings.
 
+### What's new in 2.4.0
+
+- **Read answers aloud:** optional local text-to-speech through an OpenAI-compatible TTS server,
+  with a settings section, composer auto-read toggle, per-message play/stop and voice/speed controls.
+- **Accurate legal article retrieval:** article headings wrapped in quotes or bold (common in amending
+  laws) are now indexed, missing article sections are recovered from chunk text, and clause questions
+  pin each `khoản N` to the correct `Điều M` so answers no longer mix clauses from neighbouring articles.
+
 ### What's new in 2.2.6
 
 - **Quiet first launch:** if the local API is not running yet, MiChat writes one readable log

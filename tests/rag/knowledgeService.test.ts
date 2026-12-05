@@ -144,6 +144,49 @@ async function cleanup(context: TestContext | undefined) {
   vi.resetModules()
 }
 
+/**
+ * Insert a legacy document whose chunks exist but whose section rows were
+ * never written (the state that produces the missing-article bug).
+ */
+function insertLegacyDocument(
+  context: TestContext,
+  documentId: string,
+  title: string,
+  lines: string[]
+): void {
+  const { db, schema, notebookId } = context
+  const now = new Date()
+  db.insert(schema.documents)
+    .values({
+      id: documentId,
+      notebookId,
+      title,
+      type: 'file',
+      status: 'indexed',
+      createdAt: now,
+      updatedAt: now
+    })
+    .run()
+
+  let offset = 0
+  const rows = lines.map((line, index) => {
+    const content = index < lines.length - 1 ? `${line}\n` : line
+    const startOffset = offset
+    offset += content.length
+    return {
+      id: `chunk_${documentId}_${index}`,
+      documentId,
+      notebookId,
+      content,
+      chunkIndex: index,
+      startOffset,
+      endOffset: startOffset + content.length,
+      createdAt: now
+    }
+  })
+  db.insert(schema.chunks).values(rows).run()
+}
+
 describe('KnowledgeService RAG regression', () => {
   let context: TestContext | undefined
 
@@ -412,6 +455,260 @@ describe('KnowledgeService RAG regression', () => {
     })
     expect(sameArticleOtherLaw).toHaveLength(1)
     expect(sameArticleOtherLaw[0].documentId).toBe(dataId)
+  })
+
+  it('recovers an article from chunk text when the section index has no row', async () => {
+    const { service, notebookId, db, schema } = context!
+
+    const documentId = 'doc_legacy_quoted_articles'
+    const now = new Date()
+    db.insert(schema.documents)
+      .values({
+        id: documentId,
+        notebookId,
+        title: '07_2022_QH15_luật sở hữu trí tuệ.pdf',
+        type: 'file',
+        status: 'indexed',
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+
+    const lines = [
+      '5. Sửa đổi, bổ sung các điều 19, 20 và 21 như sau:',
+      '“ **Điều 19. Quyền nhân thân**',
+      'Quyền nhân thân bao gồm:',
+      '1. Đặt tên cho tác phẩm.',
+      '2. Đứng tên thật hoặc bút danh trên tác phẩm;',
+      '3. Công bố tác phẩm hoặc cho phép người khác công bố tác phẩm;',
+      '4. Bảo vệ sự toàn vẹn của tác phẩm.',
+      '**Điều 20. Quyền tài sản**',
+      '1. Quyền tài sản bao gồm:',
+      'a) Làm tác phẩm phái sinh;',
+      'b) Biểu diễn tác phẩm trước công chúng;',
+      '“Điều 21. Quyền tác giả đối với tác phẩm điện ảnh',
+      '1. Quyền tác giả đối với tác phẩm điện ảnh được quy định như sau:'
+    ]
+
+    let offset = 0
+    const chunkRows = lines.map((line, index) => {
+      const content = index < lines.length - 1 ? `${line}\n` : line
+      const startOffset = offset
+      offset += content.length
+      return {
+        id: `chunk_legacy_${index}`,
+        documentId,
+        notebookId,
+        content,
+        chunkIndex: index,
+        startOffset,
+        endOffset: startOffset + content.length,
+        createdAt: now
+      }
+    })
+    db.insert(schema.chunks).values(chunkRows).run()
+
+    const blocks = service.getArticleContext(notebookId, ['19', '20'], {
+      documentIds: [documentId],
+      maxArticles: 2
+    })
+
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0].sectionPath?.join(' ')).toContain('Điều 19')
+    expect(blocks[0].content).toContain('Công bố tác phẩm')
+    expect(blocks[0].content).not.toContain('Quyền tài sản bao gồm')
+    expect(blocks[1].sectionPath?.join(' ')).toContain('Điều 20')
+    expect(blocks[1].content).toContain('Làm tác phẩm phái sinh')
+    expect(blocks[1].content).not.toContain('Điều 21')
+  })
+
+  it('respects maxArticles when a section block already fills the budget', async () => {
+    const { service, notebookId } = context!
+    const seedDocumentId = await service.addDocument(notebookId, {
+      title: '07_2022_QH15_luật sở hữu trí tuệ.pdf',
+      type: 'text',
+      content: [
+        '# Luật Sở hữu trí tuệ',
+        '',
+        '### Điều 19. Quyền nhân thân',
+        '',
+        '3. Công bố tác phẩm hoặc cho phép người khác công bố tác phẩm.'
+      ].join('\n')
+    })
+    insertLegacyDocument(context!, 'doc_budget_20', 'Luật A', [
+      '**Điều 20. Quyền tài sản**',
+      '1. Quyền tài sản bao gồm:'
+    ])
+
+    const blocks = service.getArticleContext(notebookId, ['19', '20'], {
+      documentIds: [seedDocumentId],
+      maxArticles: 1
+    })
+
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].sectionPath?.join(' ')).toContain('Điều 19')
+  })
+
+  it('does not truncate an article at an inline reference to another article', async () => {
+    const { service, notebookId } = context!
+    insertLegacyDocument(context!, 'doc_inline_ref', 'Luật A', [
+      '**Điều 19. Quyền nhân thân**',
+      '3. Công bố tác phẩm; xem thêm Điều 20. Quyền tài sản quy định tại đây.',
+      '4. Bảo vệ sự toàn vẹn của tác phẩm.'
+    ])
+
+    const blocks = service.getArticleContext(notebookId, ['19'], {
+      documentIds: ['doc_inline_ref'],
+      maxArticles: 1
+    })
+
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].content).toContain('Bảo vệ sự toàn vẹn của tác phẩm')
+  })
+
+  it('stops a recovered block at a bare article-number heading', async () => {
+    const { service, notebookId } = context!
+    // Consolidated legal PDFs often put the article number on its own line.
+    // The recovery block must end there instead of absorbing the next article.
+    insertLegacyDocument(context!, 'doc_bare_article_headings', 'Luật D', [
+      'Điều 19. Quyền nhân thân\n1. Nội dung mười chín.',
+      'Điều 20\n1. Nội dung hai mươi.'
+    ])
+
+    const blocks = service.getArticleContext(notebookId, ['19', '20'], {
+      documentIds: ['doc_bare_article_headings'],
+      maxArticles: 2
+    })
+
+    const article19 = blocks.find((block) => block.sectionPath?.join(' ').includes('Điều 19'))
+    const article20 = blocks.find((block) => block.sectionPath?.join(' ').includes('Điều 20'))
+    expect(article19?.content).toContain('Nội dung mười chín')
+    expect(article19?.content).not.toContain('Nội dung hai mươi')
+    expect(article20?.content).toContain('Nội dung hai mươi')
+  })
+
+  it('falls back to the whole notebook when the seed document lacks the article', async () => {
+    const { service, notebookId, db, schema } = context!
+
+    // The seed document has a real section for Điều 19 only; a follow-up may
+    // still ask about Điều 20 cited on the previous turn.
+    const seedDocumentId = await service.addDocument(notebookId, {
+      title: '07_2022_QH15_luật sở hữu trí tuệ.pdf',
+      type: 'text',
+      content: [
+        '# Luật Sở hữu trí tuệ',
+        '',
+        '### Điều 19. Quyền nhân thân',
+        '',
+        '1. Đặt tên cho tác phẩm.',
+        '2. Công bố tác phẩm hoặc cho phép người khác công bố tác phẩm.'
+      ].join('\n')
+    })
+
+    // A second upload carries Điều 20 only in chunk text, without a section
+    // row (legacy import / amending law). The seed filter must not hide it.
+    const amendingDocumentId = 'doc_legacy_article_20'
+    const now = new Date()
+    db.insert(schema.documents)
+      .values({
+        id: amendingDocumentId,
+        notebookId,
+        title: '07_2022_QH15_luật sở hữu trí tuệ (sửa đổi).pdf',
+        type: 'file',
+        status: 'indexed',
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+
+    const lines = [
+      '“ **Điều 20. Quyền tài sản**',
+      '1. Quyền tài sản bao gồm:',
+      'a) Làm tác phẩm phái sinh;',
+      'b) Biểu diễn tác phẩm trước công chúng.'
+    ]
+    let offset = 0
+    db.insert(schema.chunks)
+      .values(
+        lines.map((line, index) => {
+          const startOffset = offset
+          offset += line.length + 1
+          return {
+            id: `chunk_amending_${index}`,
+            documentId: amendingDocumentId,
+            notebookId,
+            content: line,
+            chunkIndex: index,
+            startOffset,
+            endOffset: startOffset + line.length,
+            createdAt: now
+          }
+        })
+      )
+      .run()
+
+    const blocks = service.getArticleContext(notebookId, ['19', '20'], {
+      documentIds: [seedDocumentId],
+      maxArticles: 2
+    })
+
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0].documentId).toBe(seedDocumentId)
+    expect(blocks[0].sectionPath?.join(' ')).toContain('Điều 19')
+    expect(blocks[1].documentId).toBe(amendingDocumentId)
+    expect(blocks[1].sectionPath?.join(' ')).toContain('Điều 20')
+    expect(blocks[1].content).toContain('Làm tác phẩm phái sinh')
+  })
+
+  it('recovers the remaining article from another document for a generic question', async () => {
+    const { service, notebookId } = context!
+    insertLegacyDocument(context!, 'doc_seed_only_19', 'Luật A', [
+      '“ **Điều 19. Quyền nhân thân**',
+      '3. Công bố tác phẩm hoặc cho phép người khác công bố tác phẩm;'
+    ])
+    insertLegacyDocument(context!, 'doc_only_20', 'Luật B', [
+      '**Điều 20. Quyền tài sản**',
+      '1. Quyền tài sản bao gồm:',
+      'a) Làm tác phẩm phái sinh;'
+    ])
+
+    const blocks = service.getArticleContext(notebookId, ['19', '20'], {
+      documentIds: ['doc_seed_only_19'],
+      maxArticles: 2
+    })
+
+    const sources = blocks.map((block) => block.sectionPath?.join(' ') ?? '')
+    expect(sources.some((title) => title.includes('Điều 19'))).toBe(true)
+    expect(sources.some((title) => title.includes('Điều 20'))).toBe(true)
+    expect(
+      blocks.find((block) => block.sectionPath?.join(' ').includes('Điều 20'))?.documentId
+    ).toBe('doc_only_20')
+  })
+
+  it('keeps named-law recovery inside that law instead of another law in the notebook', async () => {
+    const { service, notebookId } = context!
+    await service.addDocument(notebookId, {
+      title: '24_2018_QH14_luật an ninh mạng.pdf',
+      type: 'text',
+      content: [
+        '# Luật An ninh mạng',
+        '',
+        '### Điều 1. Phạm vi điều chỉnh',
+        '',
+        '1. Luật này quy định về an ninh mạng.'
+      ].join('\n')
+    })
+    insertLegacyDocument(context!, 'doc_data_law', '60_2024_QH15_luật dữ liệu.pdf', [
+      '**Điều 10. Hệ thống thông tin quan trọng**',
+      '1. Hệ thống thông tin quan trọng về an ninh quốc gia gồm:'
+    ])
+
+    const blocks = service.getArticleContext(notebookId, ['10'], {
+      query: 'Theo Luật An ninh mạng, Điều 10 quy định gì?',
+      maxArticles: 1
+    })
+
+    expect(blocks).toEqual([])
   })
 
   it('does not fall back to another law when the named law is not in the notebook', async () => {

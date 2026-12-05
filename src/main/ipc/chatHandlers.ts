@@ -16,14 +16,17 @@ import { findPairedReplyId } from '../utils/messagePairs'
 import {
   extractArticleRefs,
   extractArticleRefsFromContent,
+  extractClauseRefs,
   mergeSearchResults,
   prioritizeArticleMatches
 } from '../utils/articleRefs'
 import { extractDefinitionTerm, namesSpecificLaw } from '../services/rag/legalContext'
 import {
+  buildClauseExcerpts,
   buildEmptyKnowledgeBaseReply,
   buildNoEvidenceInstruction,
   buildRAGContext,
+  CLAUSE_EXCERPT_TOKEN_RESERVE,
   RAG_BASE_CONTEXT_TOKENS,
   sectionKeyOf
 } from '../services/rag/promptContext'
@@ -369,6 +372,8 @@ export function registerChatHandlers(
 
       let citationMetadata: ChatCitation[] = []
       let ragContext = ''
+      let clauseExcerpts = ''
+      const clauseRefs = extractClauseRefs(content)
       // Grounding is required for every non-small-talk query, even when the
       // short-query heuristic skipped retrieval. In that case the no-evidence
       // instruction still prevents a parametric-memory answer.
@@ -600,17 +605,23 @@ export function registerChatHandlers(
               // chunk-sized documents the base budget assumed. Widen the
               // budget per structural block, but never past what the
               // configured context window can hold after reserving room for
-              // the fixed prompt overhead and the answer itself.
-              const ragTokenBudget =
+              // the fixed prompt overhead, the answer itself and the pinned
+              // clause excerpts appended after the context.
+              const availableContextTokens = Math.max(
+                (await apiClient.getContextWindow()) - RAG_TOKENS_RESERVED,
+                RAG_BASE_CONTEXT_TOKENS
+              )
+              const baseContextBudget =
                 structuralBlocks.length > 0
                   ? Math.min(
                       RAG_BASE_CONTEXT_TOKENS + 1200 * Math.min(structuralBlocks.length, 4),
-                      Math.max(
-                        (await apiClient.getContextWindow()) - RAG_TOKENS_RESERVED,
-                        RAG_BASE_CONTEXT_TOKENS
-                      )
+                      availableContextTokens
                     )
-                  : undefined
+                  : RAG_BASE_CONTEXT_TOKENS
+              const ragTokenBudget = Math.max(
+                1,
+                baseContextBudget - (clauseRefs.length > 0 ? CLAUSE_EXCERPT_TOKEN_RESERVE : 0)
+              )
               const ragContextResult = buildRAGContext(searchResults, {
                 // Article-scoped retrievals deliberately return adjacent
                 // clauses from the same large article (for example a time-limit
@@ -619,9 +630,11 @@ export function registerChatHandlers(
                 tokenBudget: ragTokenBudget
               })
               ragContext = ragContextResult.context
-              citationMetadata = buildCitations(
-                searchResults.filter((item) => ragContextResult.includedChunkIds.has(item.chunkId))
+              const includedResults = searchResults.filter((item) =>
+                ragContextResult.includedChunkIds.has(item.chunkId)
               )
+              citationMetadata = buildCitations(includedResults)
+              clauseExcerpts = buildClauseExcerpts(includedResults, clauseRefs)
               Logger.debug(
                 'ChatHandlers',
                 `RAG: Found ${searchResults.length} relevant chunks for query, kept ${citationMetadata.length} chunks after prompt budget trim (topK=${requestedTopK}, threshold=${ragThreshold}, rerankEnabled=${rerankEnabled}, rerankTopN=${rerankTopN}, hierarchical=${hierarchicalEnabled}, scoped=${!!explicitScope}, contextTokens=${estimateTokens(ragContext)}, latency=${Date.now() - ragStartedAt}ms)`
@@ -648,6 +661,11 @@ export function registerChatHandlers(
         // explicit no-evidence instruction stops the model from answering from
         // its own training data.
         systemParts.push(buildNoEvidenceInstruction(activeLanguage))
+      }
+      // Pin each requested clause to its own article after the full context so
+      // the model cannot reuse a same-numbered clause from a neighbouring one.
+      if (clauseExcerpts) {
+        systemParts.push(clauseExcerpts)
       }
 
       // Qwen/llama.cpp chat templates accept only one system message at the

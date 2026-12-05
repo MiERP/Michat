@@ -16,6 +16,41 @@ export interface ArticleMatchable {
   score: number
 }
 
+export interface ClauseRef {
+  article: string
+  clause: string
+}
+
+/**
+ * Extract "khoản N điều M" / "điều M khoản N" pairs so the prompt can pin each
+ * requested clause to its own article. Clause numbers restart in every
+ * article, and a small local model otherwise anchors "khoản 3" to the first
+ * "3." item it finds in a neighbouring article.
+ */
+export function extractClauseRefs(query: string): ClauseRef[] {
+  const refs: ClauseRef[] = []
+  const seen = new Set<string>()
+  const add = (article: string, clause: string): void => {
+    const key = `${article.toLowerCase()}:${clause.toLowerCase()}`
+    if (seen.has(key)) return
+    seen.add(key)
+    refs.push({ article: article.toLowerCase(), clause: clause.toLowerCase() })
+  }
+
+  const pattern =
+    /khoản\s+(\d+[a-z]?)\s+(?:của\s+|trong\s+|tại\s+|theo\s+)?điều\s+(\d+[a-z]?)|điều\s+(\d+[a-z]?)[,\s]*khoản\s+(\d+[a-z]?)/giu
+
+  for (const match of query.matchAll(pattern)) {
+    if (match[1] && match[2]) {
+      add(match[2], match[1])
+    } else if (match[3] && match[4]) {
+      add(match[3], match[4])
+    }
+    if (refs.length >= 8) return refs
+  }
+  return refs
+}
+
 export function extractArticleRefs(query: string): string[] {
   const refs = new Set<string>()
   for (const match of query.matchAll(ARTICLE_REF_REGEX)) {

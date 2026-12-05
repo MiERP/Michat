@@ -167,6 +167,55 @@ describe('MarkdownNormalizer', () => {
     expect(flat[1].headingPath).toEqual(['Chương I', 'Điều 1. Phạm vi điều chỉnh'])
   })
 
+  it('adds legal article headings wrapped in quotes or bold markers', () => {
+    const content = [
+      '5. Sửa đổi, bổ sung các điều 19, 20 và 21 như sau:',
+      '“ **Điều 19. Quyền nhân thân**',
+      'Quyền nhân thân bao gồm:',
+      '1. Đặt tên cho tác phẩm.',
+      '**Điều 20. Quyền tài sản**',
+      '1. Quyền tài sản bao gồm:',
+      'a) Làm tác phẩm phái sinh;',
+      '“Điều 21. Quyền tác giả đối với tác phẩm điện ảnh',
+      '1. Quyền tác giả đối với tác phẩm điện ảnh được quy định như sau:'
+    ].join('\n')
+
+    const normalized = new MarkdownNormalizer().normalize({
+      content,
+      mimeType: 'text/plain'
+    })
+
+    expect(normalized.content).toContain('### “ **Điều 19. Quyền nhân thân**')
+    expect(normalized.content).toContain('### **Điều 20. Quyền tài sản**')
+
+    const flat = flattenSectionsWithPath(normalized.structure!.sections!)
+    const titles = flat.map((section) => section.title)
+    expect(titles).toContain('Điều 19. Quyền nhân thân')
+    expect(titles).toContain('Điều 20. Quyền tài sản')
+    expect(titles).toContain('Điều 21. Quyền tác giả đối với tác phẩm điện ảnh')
+  })
+
+  it('scans a long malformed decoration prefix in linear time', () => {
+    const content = [
+      // A long whitespace run is the prefix that previously triggered
+      // quadratic backtracking when two overlapping prefix classes were used.
+      // A single character class must scan it in linear time.
+      ' '.repeat(80_000),
+      'Điều 1. Phạm vi điều chỉnh',
+      'Nội dung một.',
+      'Điều 2. Đối tượng áp dụng',
+      'Nội dung hai.',
+      'Điều 3. Nguyên tắc',
+      'Nội dung ba.'
+    ].join('\n')
+
+    const startedAt = Date.now()
+    const normalized = new MarkdownNormalizer().normalize({ content, mimeType: 'text/plain' })
+
+    expect(Date.now() - startedAt).toBeLessThan(2000)
+    expect(normalized.content).toContain('### Điều 1. Phạm vi điều chỉnh')
+  })
+
   it('does not turn in-text article references into headings', () => {
     const content = [
       'Điều 1. Phạm vi điều chỉnh',

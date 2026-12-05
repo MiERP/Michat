@@ -23,6 +23,13 @@ describe('legal context helpers', () => {
     expect(extractDefinitionTerm('Luật này có hiệu lực từ ngày nào?')).toBeNull()
   })
 
+  it('does not treat an article/clause content question as a definition term', () => {
+    expect(
+      extractDefinitionTerm('nội dung của khoản 3 điều 19 và khoản 1 điều 20 là gì')
+    ).toBeNull()
+    expect(extractDefinitionTerm('Điều 20 là gì?')).toBeNull()
+  })
+
   it('merges chunks by source offsets without duplicating overlap', () => {
     const merged = mergeOverlappingChunks([
       {
